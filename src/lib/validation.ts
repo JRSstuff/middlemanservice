@@ -34,6 +34,22 @@ export const deliveryProofSchema = z.object({
   notes: z.string().optional(),
 });
 
+
+export const LISTING_CONDITIONS = ['new', 'like_new', 'used'] as const;
+
+export const createListingSchema = z.object({
+  deviceName: z.string().trim().min(1, 'Device name is required'),
+  brand: z.string().trim().min(1, 'Brand is required'),
+  condition: z.enum(LISTING_CONDITIONS, { message: 'Choose a condition' }),
+  priceMajor: z
+    .number({ message: 'Enter a price greater than 0' })
+    .positive('Enter a price greater than 0'),
+  serialNumber: z.string().trim().min(5, 'Serial number must be at least 5 characters'),
+  disclosure: z.string().trim().min(1, 'List add-ons and defects, or write None'),
+});
+
+export type CreateListingFormValues = z.infer<typeof createListingSchema>;
+
 export type DeliveryProofFormValues = z.infer<typeof deliveryProofSchema>;
 
 export const disputeSchema = z.object({
