@@ -1,0 +1,881 @@
+
+ src/components/video/InspectionUpload.tsx    | 126 +++++++
+ src/components/video/LiveRecorder.tsx        | 327 +++++++++++++++++++
+ src/components/video/VideoEvidenceDialog.tsx |  44 +++
+ src/lib/evidence-upload.test.ts              |  71 ++++
+ src/lib/evidence-upload.ts                   | 161 +++++++++
+ src/pages/DealDetail.tsx                     |  36 ++
+ supabase/proposed-video-evidence.sql         |  15 +
+ 7 files changed, 780 insertions(+)
+ create mode 100644 src/components/video/InspectionUpload.tsx
+ create mode 100644 src/components/video/LiveRecorder.tsx
+ create mode 100644 src/components/video/VideoEvidenceDialog.tsx
+ create mode 100644 src/lib/evidence-upload.test.ts
+ create mode 100644 src/lib/evidence-upload.ts
+ create mode 100644 supabase/proposed-video-evidence.sql
+
+diff --git a/src/components/video/InspectionUpload.tsx b/src/components/video/InspectionUpload.tsx
+new file mode 100644
+index 0000000..e862331
+--- /dev/null
++++ b/src/components/video/InspectionUpload.tsx
+@@ -0,0 +1,126 @@
++import React, { useRef, useState } from 'react';
++import { Button, showToast } from '@/components/ui';
++import { uploadEvidenceVideo, validateVideoFile, type UploadResult } from '@/lib/evidence-upload';
++import { UploadSimple, WarningCircle, CheckCircle } from '@phosphor-icons/react';
++
++interface InspectionUploadProps {
++  dealId: string;
++  userId?: string;
++  onUploaded?: (result: UploadResult) => void;
++}
++
++/**
++ * Buyer's inspection video. The task only says "buyer can upload", so this
++ * accepts a chosen file. If the team decides buyers must also record live,
++ * use <LiveRecorder /> here instead.
++ */
++export const InspectionUpload: React.FC<InspectionUploadProps> = ({ dealId, userId, onUploaded }) => {
++  const inputRef = useRef<HTMLInputElement>(null);
++  const [file, setFile] = useState<File | null>(null);
++  const [error, setError] = useState('');
++  const [uploading, setUploading] = useState(false);
++  const [result, setResult] = useState<UploadResult | null>(null);
++
++  const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
++    const picked = e.target.files?.[0] ?? null;
++    setResult(null);
++    if (!picked) {
++      setFile(null);
++      return;
++    }
++    const problem = validateVideoFile(picked);
++    if (problem) {
++      setError(problem);
++      setFile(null);
++      if (inputRef.current) inputRef.current.value = '';
++      return;
++    }
++    setError('');
++    setFile(picked);
++  };
++
++  const upload = async () => {
++    if (!file || uploading) return; // blocks a double click
++    setUploading(true);
++    setError('');
++    try {
++      const res = await uploadEvidenceVideo({
++        dealId,
++        userId,
++        kind: 'buyer-inspection',
++        blob: file,
++        mimeType: file.type,
++      });
++      setResult(res);
++      setFile(null);
++      if (inputRef.current) inputRef.current.value = '';
++      if (res.status === 'uploaded') {
++        showToast.success('Inspection video uploaded', 'It was saved with the deal.');
++      }
++      onUploaded?.(res);
++    } catch (err: any) {
++      setError(err?.message || 'Upload failed. Please try again.');
++    } finally {
++      setUploading(false);
++    }
++  };
++
++  return (
++    <div className="space-y-3">
++      <div className="space-y-1.5">
++        <label htmlFor="inspection-video" className="text-sm font-medium text-ink">
++          Inspection video
++        </label>
++        <input
++          id="inspection-video"
++          ref={inputRef}
++          type="file"
++          accept="video/*"
++          onChange={onPick}
++          className="block w-full text-sm text-ink file:mr-3 file:min-h-[44px] file:rounded-md file:border file:border-border file:bg-white file:px-4 file:text-sm"
++        />
++        <p className="text-xs text-ink-muted">Show the item as you received it, including the serial number.</p>
++      </div>
++
++      {error && (
++        <p role="alert" className="flex items-start gap-2 text-sm text-red-600">
++          <WarningCircle size={18} className="mt-0.5 shrink-0" />
++          <span>{error}</span>
++        </p>
++      )}
++
++      {result && (
++        <p
++          role="status"
++          className={`flex items-start gap-2 text-sm ${
++            result.status === 'uploaded' ? 'text-green-700' : 'text-amber-700'
++          }`}
++        >
++          {result.status === 'uploaded' ? (
++            <CheckCircle size={18} className="mt-0.5 shrink-0" />
++          ) : (
++            <WarningCircle size={18} className="mt-0.5 shrink-0" />
++          )}
++          <span>
++            {result.status === 'uploaded'
++              ? 'Uploaded.'
++              : `Saved on this device only (storage said: ${result.reason}). It will be lost on refresh.`}
++          </span>
++        </p>
++      )}
++
++      <Button
++        variant="primary"
++        fullWidth
++        leftIcon={<UploadSimple size={18} />}
++        onClick={upload}
++        isLoading={uploading}
++        disabled={!file || uploading}
++      >
++        Upload Inspection Video
++      </Button>
++    </div>
++  );
++};
++
++export default InspectionUpload;
+diff --git a/src/components/video/LiveRecorder.tsx b/src/components/video/LiveRecorder.tsx
+new file mode 100644
+index 0000000..47f042d
+--- /dev/null
++++ b/src/components/video/LiveRecorder.tsx
+@@ -0,0 +1,327 @@
++import React, { useCallback, useEffect, useRef, useState } from 'react';
++import { Button, showToast } from '@/components/ui';
++import {
++  MAX_RECORDING_SECONDS,
++  RECORDER_VIDEO_BITS_PER_SECOND,
++  describeCameraError,
++  makeVerificationCode,
++  pickRecorderMimeType,
++  uploadEvidenceVideo,
++  type UploadResult,
++} from '@/lib/evidence-upload';
++import { VideoCamera, Stop, UploadSimple, ArrowCounterClockwise, WarningCircle, CheckCircle } from '@phosphor-icons/react';
++
++interface LiveRecorderProps {
++  dealId: string;
++  userId?: string;
++  onUploaded?: (result: UploadResult) => void;
++}
++
++type Phase = 'idle' | 'recording' | 'review' | 'uploading' | 'done';
++
++/**
++ * Seller's live proof video.
++ * There is deliberately NO <input type="file"> here, so a seller cannot pick an
++ * old video from the gallery. The camera picture and the random code are drawn
++ * together onto a canvas and the canvas is what gets recorded, so the code is
++ * burned into the saved video and not just shown on screen.
++ */
++export const LiveRecorder: React.FC<LiveRecorderProps> = ({ dealId, userId, onUploaded }) => {
++  const sourceVideoRef = useRef<HTMLVideoElement>(null);
++  const canvasRef = useRef<HTMLCanvasElement>(null);
++  const cameraRef = useRef<MediaStream | null>(null);
++  const recorderRef = useRef<MediaRecorder | null>(null);
++  const chunksRef = useRef<Blob[]>([]);
++  const frameRef = useRef<number>(0);
++  const timerRef = useRef<number>(0);
++  const codeRef = useRef('');
++  const mimeRef = useRef('');
++
++  const [phase, setPhase] = useState<Phase>('idle');
++  const [code, setCode] = useState('');
++  const [seconds, setSeconds] = useState(0);
++  const [error, setError] = useState('');
++  const [blob, setBlob] = useState<Blob | null>(null);
++  const [previewUrl, setPreviewUrl] = useState('');
++  const [result, setResult] = useState<UploadResult | null>(null);
++
++  /** Turns off the camera light and stops the drawing loop and timer. */
++  const releaseCamera = useCallback(() => {
++    cancelAnimationFrame(frameRef.current);
++    window.clearInterval(timerRef.current);
++    cameraRef.current?.getTracks().forEach((t) => t.stop());
++    cameraRef.current = null;
++  }, []);
++
++  // Leaving the page mid-recording must not leave the camera on.
++  useEffect(() => {
++    return () => {
++      releaseCamera();
++      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
++        recorderRef.current.ondataavailable = null;
++        recorderRef.current.onstop = null;
++        recorderRef.current.stop();
++      }
++    };
++  }, [releaseCamera]);
++
++  // Free the preview file when it is replaced or the component closes.
++  useEffect(() => {
++    return () => {
++      if (previewUrl) URL.revokeObjectURL(previewUrl);
++    };
++  }, [previewUrl]);
++
++  const stopRecording = useCallback(() => {
++    if (recorderRef.current && recorderRef.current.state === 'recording') {
++      recorderRef.current.stop(); // onstop finishes the job
++    }
++  }, []);
++
++  // Auto-stop at the time limit.
++  useEffect(() => {
++    if (phase === 'recording' && seconds >= MAX_RECORDING_SECONDS) stopRecording();
++  }, [phase, seconds, stopRecording]);
++
++  const startRecording = async () => {
++    setError('');
++    setResult(null);
++
++    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
++      setError('The camera needs a secure connection (https or localhost). It will not work on a plain http address.');
++      return;
++    }
++    if (typeof MediaRecorder === 'undefined') {
++      setError('This browser cannot record video. Try the latest Chrome, Edge, Firefox or Safari.');
++      return;
++    }
++
++    let camera: MediaStream;
++    try {
++      camera = await navigator.mediaDevices.getUserMedia({
++        video: { facingMode: 'environment' },
++        audio: true,
++      });
++    } catch (err) {
++      setError(describeCameraError(err));
++      return;
++    }
++    cameraRef.current = camera;
++
++    try {
++      const source = sourceVideoRef.current!;
++      const canvas = canvasRef.current!;
++      source.srcObject = camera;
++      await source.play();
++      canvas.width = source.videoWidth || 640;
++      canvas.height = source.videoHeight || 480;
++      const ctx = canvas.getContext('2d')!;
++
++      const newCode = makeVerificationCode();
++      codeRef.current = newCode;
++      setCode(newCode);
++
++      // Draw the camera picture plus the code, over and over.
++      const draw = () => {
++        const w = canvas.width;
++        const h = canvas.height;
++        ctx.drawImage(source, 0, 0, w, h);
++        const size = Math.round(h * 0.09);
++        ctx.font = `bold ${size}px monospace`;
++        const label = `CODE ${codeRef.current}`;
++        const pad = size * 0.4;
++        ctx.fillStyle = 'rgba(0,0,0,0.65)';
++        ctx.fillRect(pad, pad, ctx.measureText(label).width + pad * 2, size + pad);
++        ctx.fillStyle = '#ffffff';
++        ctx.textBaseline = 'top';
++        ctx.fillText(label, pad * 2, pad * 1.5);
++        ctx.font = `${Math.round(size * 0.45)}px monospace`;
++        ctx.fillStyle = 'rgba(0,0,0,0.65)';
++        const stamp = new Date().toLocaleString();
++        ctx.fillRect(pad, h - size, ctx.measureText(stamp).width + pad * 2, size * 0.75);
++        ctx.fillStyle = '#ffffff';
++        ctx.fillText(stamp, pad * 2, h - size + pad * 0.3);
++        frameRef.current = requestAnimationFrame(draw);
++      };
++      draw();
++
++      // Record the canvas picture plus the microphone sound.
++      const output = canvas.captureStream(30);
++      camera.getAudioTracks().forEach((t) => output.addTrack(t));
++
++      const mimeType = pickRecorderMimeType();
++      mimeRef.current = mimeType || 'video/webm';
++      const recorder = new MediaRecorder(output, {
++        ...(mimeType ? { mimeType } : {}),
++        videoBitsPerSecond: RECORDER_VIDEO_BITS_PER_SECOND,
++      });
++      chunksRef.current = [];
++      recorder.ondataavailable = (e) => {
++        if (e.data.size > 0) chunksRef.current.push(e.data);
++      };
++      recorder.onstop = () => {
++        releaseCamera();
++        const recorded = new Blob(chunksRef.current, { type: mimeRef.current });
++        if (recorded.size === 0) {
++          setError('The recording was empty. Please try again.');
++          setPhase('idle');
++          return;
++        }
++        setBlob(recorded);
++        setPreviewUrl(URL.createObjectURL(recorded));
++        setPhase('review');
++      };
++      recorder.start(1000);
++      recorderRef.current = recorder;
++
++      setSeconds(0);
++      setPhase('recording');
++      timerRef.current = window.setInterval(() => setSeconds((s) => s + 1), 1000);
++    } catch {
++      releaseCamera();
++      setError('Could not start recording. Please try again.');
++      setPhase('idle');
++    }
++  };
++
++  const recordAgain = () => {
++    setBlob(null);
++    setPreviewUrl('');
++    setResult(null);
++    setError('');
++    setPhase('idle');
++  };
++
++  const upload = async () => {
++    if (!blob || phase === 'uploading') return; // blocks a double click
++    setPhase('uploading');
++    setError('');
++    try {
++      const res = await uploadEvidenceVideo({
++        dealId,
++        userId,
++        kind: 'seller-video',
++        blob,
++        mimeType: mimeRef.current,
++        code: codeRef.current,
++      });
++      setResult(res);
++      setPhase('done');
++      if (res.status === 'uploaded') {
++        showToast.success('Video uploaded', 'Your proof video was saved with the deal.');
++      }
++      onUploaded?.(res);
++    } catch (err: any) {
++      setError(err?.message || 'Upload failed. Please try again.');
++      setPhase('review'); // keep the recording so they can retry
++    }
++  };
++
++  const recording = phase === 'recording';
++
++  return (
++    <div className="space-y-3">
++      <div className="relative w-full overflow-hidden rounded-md border border-border bg-ink aspect-video">
++        {/* Hidden camera source. Not display:none, because some phones stop decoding then. */}
++        <video
++          ref={sourceVideoRef}
++          muted
++          playsInline
++          className="absolute h-px w-px opacity-0 pointer-events-none"
++        />
++        <canvas
++          ref={canvasRef}
++          className={`h-full w-full object-contain ${recording ? '' : 'hidden'}`}
++        />
++        {(phase === 'review' || phase === 'uploading' || phase === 'done') && previewUrl && (
++          <video src={previewUrl} controls playsInline className="h-full w-full object-contain" />
++        )}
++        {phase === 'idle' && (
++          <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-white">
++            <VideoCamera size={36} />
++            <p className="text-sm">
++              Record a live video of the item. A random code will appear in the video.
++              Gallery videos are not allowed.
++            </p>
++          </div>
++        )}
++        {recording && (
++          <div className="absolute right-2 top-2 rounded bg-red-600 px-2 py-0.5 font-mono text-xs text-white">
++            ● {seconds}s / {MAX_RECORDING_SECONDS}s
++          </div>
++        )}
++      </div>
++
++      {recording && (
++        <p className="text-sm text-ink">
++          Show the item clearly and read out the code <strong className="font-mono">{code}</strong>.
++        </p>
++      )}
++
++      {error && (
++        <p role="alert" className="flex items-start gap-2 text-sm text-red-600">
++          <WarningCircle size={18} className="mt-0.5 shrink-0" />
++          <span>{error}</span>
++        </p>
++      )}
++
++      {phase === 'done' && result && (
++        <p
++          role="status"
++          className={`flex items-start gap-2 text-sm ${
++            result.status === 'uploaded' ? 'text-green-700' : 'text-amber-700'
++          }`}
++        >
++          {result.status === 'uploaded' ? (
++            <CheckCircle size={18} className="mt-0.5 shrink-0" />
++          ) : (
++            <WarningCircle size={18} className="mt-0.5 shrink-0" />
++          )}
++          <span>
++            {result.status === 'uploaded'
++              ? 'Uploaded. Code ' + code + ' is saved with the video.'
++              : `Saved on this device only (storage said: ${result.reason}). It will be lost on refresh.`}
++          </span>
++        </p>
++      )}
++
++      <div className="flex flex-col gap-2 sm:flex-row">
++        {phase === 'idle' && (
++          <Button variant="primary" fullWidth leftIcon={<VideoCamera size={18} />} onClick={startRecording}>
++            Start Recording
++          </Button>
++        )}
++        {recording && (
++          <Button variant="danger" fullWidth leftIcon={<Stop size={18} />} onClick={stopRecording}>
++            Stop Recording
++          </Button>
++        )}
++        {(phase === 'review' || phase === 'uploading') && (
++          <>
++            <Button
++              variant="primary"
++              fullWidth
++              leftIcon={<UploadSimple size={18} />}
++              onClick={upload}
++              isLoading={phase === 'uploading'}
++              disabled={phase === 'uploading'}
++            >
++              Upload Video
++            </Button>
++            <Button
++              variant="secondary"
++              fullWidth
++              leftIcon={<ArrowCounterClockwise size={18} />}
++              onClick={recordAgain}
++              disabled={phase === 'uploading'}
++            >
++              Record Again
++            </Button>
++          </>
++        )}
++      </div>
++    </div>
++  );
++};
++
++export default LiveRecorder;
+diff --git a/src/components/video/VideoEvidenceDialog.tsx b/src/components/video/VideoEvidenceDialog.tsx
+new file mode 100644
+index 0000000..9002e6b
+--- /dev/null
++++ b/src/components/video/VideoEvidenceDialog.tsx
+@@ -0,0 +1,44 @@
++import React from 'react';
++import { Dialog, Button } from '@/components/ui';
++import { useAuth } from '@/hooks/useAuth';
++import { LiveRecorder } from '@/components/video/LiveRecorder';
++import { InspectionUpload } from '@/components/video/InspectionUpload';
++
++interface VideoEvidenceDialogProps {
++  dealId: string;
++  /** 'seller' = live recorder, 'buyer' = inspection upload */
++  mode: 'seller' | 'buyer' | null;
++  onOpenChange: (open: boolean) => void;
++}
++
++export const VideoEvidenceDialog: React.FC<VideoEvidenceDialogProps> = ({ dealId, mode, onOpenChange }) => {
++  const { user } = useAuth();
++
++  return (
++    <Dialog open={mode !== null} onOpenChange={onOpenChange}>
++      <Dialog.Content>
++        <Dialog.Header>
++          <Dialog.Title>{mode === 'seller' ? 'Record Proof Video' : 'Upload Inspection Video'}</Dialog.Title>
++        </Dialog.Header>
++        <Dialog.Description>
++          {mode === 'seller'
++            ? 'Record the item live. The code on screen proves the video was filmed now.'
++            : 'Upload a video showing the item you received.'}
++        </Dialog.Description>
++
++        <div className="my-4">
++          {mode === 'seller' && <LiveRecorder dealId={dealId} userId={user?.id} />}
++          {mode === 'buyer' && <InspectionUpload dealId={dealId} userId={user?.id} />}
++        </div>
++
++        <Dialog.Footer>
++          <Dialog.Close asChild>
++            <Button variant="secondary">Close</Button>
++          </Dialog.Close>
++        </Dialog.Footer>
++      </Dialog.Content>
++    </Dialog>
++  );
++};
++
++export default VideoEvidenceDialog;
+diff --git a/src/lib/evidence-upload.test.ts b/src/lib/evidence-upload.test.ts
+new file mode 100644
+index 0000000..445c181
+--- /dev/null
++++ b/src/lib/evidence-upload.test.ts
+@@ -0,0 +1,71 @@
++import { describe, it, expect } from 'vitest';
++import {
++  buildEvidencePath,
++  describeCameraError,
++  extensionForMime,
++  makeVerificationCode,
++  validateVideoFile,
++  MAX_VIDEO_BYTES,
++} from './evidence-upload';
++
++describe('makeVerificationCode', () => {
++  it('always returns 4 digits', () => {
++    for (let i = 0; i < 200; i++) {
++      expect(makeVerificationCode()).toMatch(/^\d{4}$/);
++    }
++  });
++});
++
++describe('extensionForMime', () => {
++  it('maps recorder formats to file extensions', () => {
++    expect(extensionForMime('video/webm;codecs=vp8,opus')).toBe('webm');
++    expect(extensionForMime('video/mp4')).toBe('mp4');
++    expect(extensionForMime('video/quicktime')).toBe('mov');
++  });
++});
++
++describe('buildEvidencePath', () => {
++  const now = new Date('2026-11-29T03:15:00.000Z');
++
++  it('starts with the deal id folder (the storage policy needs this) and keeps the code', () => {
++    const path = buildEvidencePath({
++      dealId: 'deal-1', kind: 'seller-video', mimeType: 'video/webm', code: '0427', now,
++    });
++    expect(path).toBe('deal-1/seller-video/20261129T031500000Z-code0427.webm');
++  });
++
++  it('leaves out the code for buyer videos', () => {
++    const path = buildEvidencePath({
++      dealId: 'deal-1', kind: 'buyer-inspection', mimeType: 'video/mp4', now,
++    });
++    expect(path).toBe('deal-1/buyer-inspection/20261129T031500000Z.mp4');
++  });
++});
++
++describe('validateVideoFile', () => {
++  it('accepts a normal video', () => {
++    expect(validateVideoFile({ type: 'video/mp4', size: 1000 })).toBeNull();
++  });
++  it('rejects non-video files', () => {
++    expect(validateVideoFile({ type: 'image/png', size: 1000 })).not.toBeNull();
++  });
++  it('rejects empty files', () => {
++    expect(validateVideoFile({ type: 'video/mp4', size: 0 })).not.toBeNull();
++  });
++  it('rejects files over the size limit', () => {
++    expect(validateVideoFile({ type: 'video/mp4', size: MAX_VIDEO_BYTES + 1 })).not.toBeNull();
++  });
++});
++
++describe('describeCameraError', () => {
++  it('explains a blocked camera', () => {
++    const err = new DOMException('denied', 'NotAllowedError');
++    expect(describeCameraError(err)).toMatch(/blocked/i);
++  });
++  it('explains a missing camera', () => {
++    expect(describeCameraError(new DOMException('x', 'NotFoundError'))).toMatch(/no camera/i);
++  });
++  it('has a fallback message', () => {
++    expect(describeCameraError(new Error('weird'))).toMatch(/could not start/i);
++  });
++});
+diff --git a/src/lib/evidence-upload.ts b/src/lib/evidence-upload.ts
+new file mode 100644
+index 0000000..344b8bb
+--- /dev/null
++++ b/src/lib/evidence-upload.ts
+@@ -0,0 +1,161 @@
++// Helpers for video evidence: the seller's live proof video and the buyer's
++// inspection video. Kept separate from the React components so the plain
++// functions can be unit tested.
++
++import { supabase } from '@/lib/supabase';
++
++export const EVIDENCE_BUCKET = 'safeswap-evidence';
++
++// Recording is capped so the file stays small. At ~1 Mbps, 45 seconds is
++// roughly 6 MB, which fits even the current 10 MB bucket limit.
++export const MAX_RECORDING_SECONDS = 45;
++export const RECORDER_VIDEO_BITS_PER_SECOND = 1_000_000;
++
++// Matches the proposed migration (supabase/proposed-video-evidence.sql).
++// The live bucket only allows 10 MB until the CTO applies it.
++export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
++
++export type EvidenceKind = 'seller-video' | 'buyer-inspection';
++
++export interface UploadResult {
++  /** 'uploaded' = in Supabase Storage. 'saved_locally' = only in this browser tab. */
++  status: 'uploaded' | 'saved_locally';
++  path: string;
++  /** Why Supabase refused, when status is 'saved_locally'. */
++  reason?: string;
++}
++
++export interface LocalEvidenceVideo {
++  path: string;
++  dealId: string;
++  kind: EvidenceKind;
++  code: string;
++  uploadedBy: string;
++  createdAt: string;
++  url: string; // temporary object URL, lost on refresh
++}
++
++// Prototype fallback, same idea as FALLBACK_DEALS: lets the flow work before
++// the storage bucket accepts video.
++export const FALLBACK_VIDEOS: LocalEvidenceVideo[] = [];
++
++/** A random 4-digit code like "0427", from the browser's secure random. */
++export function makeVerificationCode(): string {
++  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 10000;
++  return String(n).padStart(4, '0');
++}
++
++/** Picks a video format this browser can record. Chrome gives webm, Safari gives mp4. */
++export function pickRecorderMimeType(): string {
++  if (typeof MediaRecorder === 'undefined') return '';
++  const options = [
++    'video/webm;codecs=vp8,opus',
++    'video/webm',
++    'video/mp4',
++  ];
++  return options.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
++}
++
++/** "video/webm;codecs=vp8,opus" -> "video/webm" */
++export function baseMimeType(mime: string): string {
++  return mime.split(';')[0].trim().toLowerCase();
++}
++
++export function extensionForMime(mime: string): string {
++  switch (baseMimeType(mime)) {
++    case 'video/mp4':
++      return 'mp4';
++    case 'video/quicktime':
++      return 'mov';
++    default:
++      return 'webm';
++  }
++}
++
++/**
++ * Storage path. The first folder MUST be the deal id, because the storage
++ * policy checks it. The verification code goes in the file name, so it is kept
++ * with the video even though delivery_proofs has no column for it yet.
++ */
++export function buildEvidencePath(opts: {
++  dealId: string;
++  kind: EvidenceKind;
++  mimeType: string;
++  code?: string;
++  now?: Date;
++}): string {
++  const stamp = (opts.now ?? new Date()).toISOString().replace(/[-:.]/g, '');
++  const codePart = opts.code ? `-code${opts.code}` : '';
++  return `${opts.dealId}/${opts.kind}/${stamp}${codePart}.${extensionForMime(opts.mimeType)}`;
++}
++
++/** Returns an error message for a bad file, or null when the file is fine. */
++export function validateVideoFile(file: { type: string; size: number }): string | null {
++  if (!file.type.startsWith('video/')) return 'Please choose a video file.';
++  if (file.size === 0) return 'That file is empty.';
++  if (file.size > MAX_VIDEO_BYTES) {
++    return `That video is too large. The limit is ${Math.round(MAX_VIDEO_BYTES / 1024 / 1024)} MB.`;
++  }
++  return null;
++}
++
++/** Turns a camera error from the browser into a message a user can act on. */
++export function describeCameraError(err: unknown): string {
++  const name = err instanceof DOMException || err instanceof Error ? err.name : '';
++  switch (name) {
++    case 'NotAllowedError':
++    case 'SecurityError':
++      return 'Camera access was blocked. Allow camera and microphone access in your browser, then try again.';
++    case 'NotFoundError':
++    case 'OverconstrainedError':
++      return 'No camera was found on this device.';
++    case 'NotReadableError':
++    case 'AbortError':
++      return 'The camera is being used by another app. Close it and try again.';
++    default:
++      return 'Could not start the camera. Please try again.';
++  }
++}
++
++/**
++ * Uploads a video to Supabase Storage.
++ * - Throws when offline, so the user can retry.
++ * - If Supabase refuses (bucket does not allow video yet, not signed in, ...),
++ *   keeps the video in memory and reports 'saved_locally' with the reason.
++ */
++export async function uploadEvidenceVideo(opts: {
++  dealId: string;
++  userId?: string;
++  kind: EvidenceKind;
++  blob: Blob;
++  mimeType: string;
++  code?: string;
++}): Promise<UploadResult> {
++  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
++    throw new Error('You are offline. Connect to the internet and try again.');
++  }
++
++  const path = buildEvidencePath({
++    dealId: opts.dealId,
++    kind: opts.kind,
++    mimeType: opts.mimeType,
++    code: opts.code,
++  });
++
++  const { error } = await supabase.storage
++    .from(EVIDENCE_BUCKET)
++    .upload(path, opts.blob, { contentType: baseMimeType(opts.mimeType), upsert: false });
++
++  if (!error) return { status: 'uploaded', path };
++
++  FALLBACK_VIDEOS.unshift({
++    path,
++    dealId: opts.dealId,
++    kind: opts.kind,
++    code: opts.code ?? '',
++    uploadedBy: opts.userId ?? 'unknown',
++    createdAt: new Date().toISOString(),
++    url: URL.createObjectURL(opts.blob),
++  });
++  return { status: 'saved_locally', path, reason: error.message };
++}
+diff --git a/src/pages/DealDetail.tsx b/src/pages/DealDetail.tsx
+index 8476532..b73b144 100644
+--- a/src/pages/DealDetail.tsx
++++ b/src/pages/DealDetail.tsx
+@@ -14,6 +14,7 @@ import {
+ } from '@/components/ui';
+ import { DeliveryProofForm } from '@/components/deal/DeliveryProofForm';
+ import { ConfirmReceiptDialog } from '@/components/deal/ConfirmReceiptDialog';
++import { VideoEvidenceDialog } from '@/components/video/VideoEvidenceDialog';
+ import { STATUS_META, canTransition } from '@/lib/state-machine';
+ import { formatMoney, formatDate, truncateId } from '@/lib/format';
+ import {
+@@ -27,6 +28,7 @@ import {
+   ArrowSquareOut,
+   XCircle,
+   Sparkle,
++  VideoCamera,
+ } from '@phosphor-icons/react';
+ import { analyzeDealRisk } from '@/lib/ai-assistant';
+ 
+@@ -37,6 +39,7 @@ export const DealDetail: React.FC = () => {
+   const { isOnline } = useOnlineStatus();
+   const { data: deal, isLoading, error, refetch } = useDeal(id);
+   const transitionMutation = useTransitionDeal(id || '');
++  const [videoMode, setVideoMode] = useState<'seller' | 'buyer' | null>(null);
+ 
+   const [deliveryDrawerOpen, setDeliveryDrawerOpen] = useState(false);
+   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+@@ -335,6 +338,18 @@ export const DealDetail: React.FC = () => {
+                 </Button>
+               )}
+ 
++              {/* HELD: Seller records live proof video */}
++              {deal.status === 'HELD' && (
++                <Button
++                  variant="secondary"
++                  fullWidth
++                  leftIcon={<VideoCamera size={18} />}
++                  onClick={() => setVideoMode('seller')}
++                >
++                  Record Proof Video
++                </Button>
++              )}
++
+               {/* DELIVERED: Buyer confirms */}
+               {deal.status === 'DELIVERED' && (
+                 <Button
+@@ -348,6 +363,18 @@ export const DealDetail: React.FC = () => {
+                 </Button>
+               )}
+ 
++              {/* DELIVERED: Buyer uploads inspection video */}
++              {deal.status === 'DELIVERED' && (
++                <Button
++                  variant="secondary"
++                  fullWidth
++                  leftIcon={<VideoCamera size={18} />}
++                  onClick={() => setVideoMode('buyer')}
++                >
++                  Upload Inspection Video
++                </Button>
++              )}
++
+               {/* CREATED: Cancel */}
+               {deal.status === 'CREATED' && (
+                 <Button
+@@ -405,6 +432,15 @@ export const DealDetail: React.FC = () => {
+         onSuccess={() => refetch()}
+       />
+ 
++      {/* Seller live recorder / buyer inspection upload */}
++      <VideoEvidenceDialog
++        dealId={deal.id}
++        mode={videoMode}
++        onOpenChange={(open) => {
++          if (!open) setVideoMode(null);
++        }}
++      />
++
+       {/* Confirm Receipt & Release Dialog */}
+       <ConfirmReceiptDialog
+         deal={deal}
+diff --git a/supabase/proposed-video-evidence.sql b/supabase/proposed-video-evidence.sql
+new file mode 100644
+index 0000000..27583de
+--- /dev/null
++++ b/supabase/proposed-video-evidence.sql
+@@ -0,0 +1,15 @@
++-- PROPOSED for the CTO to review. Not a numbered migration yet.
++-- Lets the 'safeswap-evidence' bucket accept recorded videos, and gives
++-- delivery_proofs a place for the on-screen verification code.
++
++UPDATE storage.buckets
++SET
++  file_size_limit = 52428800, -- 50 MB
++  allowed_mime_types = ARRAY[
++    'image/jpeg', 'image/png', 'image/webp', 'application/pdf',
++    'video/webm', 'video/mp4', 'video/quicktime'
++  ]
++WHERE id = 'safeswap-evidence';
++
++ALTER TABLE public.delivery_proofs
++  ADD COLUMN IF NOT EXISTS verification_code TEXT;
+-- 
+2.43.0
+
