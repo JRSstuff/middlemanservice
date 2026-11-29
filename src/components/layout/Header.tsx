@@ -10,6 +10,7 @@ import {
   WifiSlash,
   ArrowsClockwise,
   User,
+  Gear,
 } from '@phosphor-icons/react';
 
 export const Header: React.FC = () => {
@@ -44,13 +45,14 @@ export const Header: React.FC = () => {
         </div>
 
         {/* Right Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
           {/* Quick links */}
-          <Link to="/staff" className="focus-ring rounded-md">
-            <Button size="sm" variant="secondary" className="text-xs">
-              Staff Console
-            </Button>
-          </Link>
+          <Link to="/staff" aria-label="Staff Console" className="focus-ring rounded-md">
+          <Button size="sm" variant="secondary" className="text-xs">
+          <Gear size={18} className="sm:hidden" />
+    <span className="hidden sm:inline">Staff Console</span>
+  </Button>
+</Link>
 
           <Link to="/gallery" className="hidden sm:inline-block">
             <Button size="sm" variant="ghost">
