@@ -3,8 +3,38 @@ import type {
   PaymentInstructions,
   PayoutInstructions,
 } from './payment-provider';
-import { supabase } from './supabase';
-import { FALLBACK_DEALS } from '@/hooks/useDeals';
+import { isDemoMode, supabase } from './supabase';
+import { getDemoDeals, saveDemoDeal } from '@/hooks/useDeals';
+
+import { getDealAmounts } from './format';
+import { getDemoClaims } from './inspection';
+
+function getDemoPaymentDeal(dealId: string) {
+  const deal = getDemoDeals().find(({ id }) => id === dealId);
+  if (!deal) throw new Error('Deal not found');
+  return deal;
+}
+
+function paymentCode(dealId: string, amountPesos: string, referenceCode: string) {
+  return {
+    qrPayload: `00020101021228580014ph.ppmi.qrph0112SafeSwap0215SS${dealId.slice(0, 8)}540${amountPesos}53036085802PH5916SafeSwap Escrow6006MANILA62190115${referenceCode}6304`,
+    qrCodeUrl: generateQrPhSvg(amountPesos, referenceCode),
+  };
+}
+
+async function invokePayment<T>(name: string, body: Record<string, unknown>) {
+  const { data, error } = await supabase.functions.invoke<T>(name, { body });
+  if (error) {
+    const response = 'context' in error ? error.context : null;
+    if (response instanceof Response) {
+      const details = await response.json().catch(() => null);
+      if (details?.error) throw new Error(details.error);
+    }
+    throw error;
+  }
+  if (!data) throw new Error('Payment service did not return a result');
+  return data;
+}
 
 /**
  * Generate a dynamic QR Ph SVG matching Philippine National QR Standard (EMVCo)
@@ -88,24 +118,21 @@ export function generateQrPhSvg(amountPesos: string, referenceCode: string): str
 
 export class ManualQrphProvider implements PaymentProvider {
   async createPaymentInstructions(dealId: string): Promise<PaymentInstructions> {
-    const { data: deal } = await supabase
-      .from('deals')
-      .select('*')
-      .eq('id', dealId)
-      .single();
+    if (!isDemoMode) {
+      const instructions = await invokePayment<Omit<PaymentInstructions, 'qrCodeUrl' | 'qrPayload'>>(
+        'get-payment-instructions', { dealId },
+      );
+      const amount = (instructions.amountCentavos / 100).toFixed(2);
+      return { ...instructions, ...paymentCode(dealId, amount, instructions.referenceCode) };
+    }
 
-    const targetDeal = deal || FALLBACK_DEALS.find((d) => d.id === dealId) || FALLBACK_DEALS[0];
-    const totalDepositMinor = targetDeal.price_amount + (targetDeal.service_fee_amount || 0);
+    const targetDeal = getDemoPaymentDeal(dealId);
+    const totalDepositMinor = getDealAmounts(targetDeal).buyerDeposit;
     const amountPesos = (totalDepositMinor / 100).toFixed(2);
-    const referenceCode = `SS-${targetDeal.id.slice(0, 8).toUpperCase()}`;
-
-    // Standard QR Ph EMVCo Payload
-    const qrPayload = `00020101021228580014ph.ppmi.qrph0112SafeSwap0215SS${targetDeal.id.slice(0, 8)}540${amountPesos}53036085802PH5916SafeSwap Escrow6006MANILA62190115${referenceCode}6304`;
-    const qrCodeUrl = generateQrPhSvg(amountPesos, referenceCode);
+    const referenceCode = 'SS-' + targetDeal.id.slice(0, 8).toUpperCase();
 
     return {
-      qrCodeUrl,
-      qrPayload,
+      ...paymentCode(dealId, amountPesos, referenceCode),
       accountName: 'SafeSwap Escrow Trust Operations',
       accountNumber: '0917-882-7927',
       institution: 'Maya / UnionBank QR Ph Direct',
@@ -126,143 +153,54 @@ export class ManualQrphProvider implements PaymentProvider {
       idempotencyKey?: string;
     }
   ): Promise<{ paymentId: string; status: string }> {
+    const reference = data.referenceNumber.trim().toUpperCase();
+    if (!isDemoMode) {
+      return invokePayment<{ paymentId: string; status: string }>('submit-payment-proof', {
+        dealId, referenceNumber: reference, proofFilePath: data.proofFilePath,
+        idempotencyKey: data.idempotencyKey || 'submit-' + dealId + '-' + reference,
+      });
+    }
+
+    const deal = getDemoPaymentDeal(dealId);
+    const storageKey = 'SAFESWAP_DEMO_PAYMENT_REFERENCES';
+    const references: Record<string, { dealId: string; paymentId: string }> = JSON.parse(localStorage.getItem(storageKey) || '{}');
+    const existing = references[reference];
+    if (existing) {
+      if (existing.dealId !== dealId) throw new Error('This bank reference was already used.');
+      return { paymentId: existing.paymentId, status: 'PAYMENT_SUBMITTED' };
+    }
     const paymentId = crypto.randomUUID();
-    const idempotencyKey = data.idempotencyKey || `submit-${dealId}-${data.referenceNumber}`;
-
-    // 1. Check idempotency
-    const { data: existingEvent } = await supabase
-      .from('payment_events')
-      .select('id')
-      .eq('idempotency_key', idempotencyKey)
-      .maybeSingle();
-
-    if (existingEvent) {
-      return { paymentId, status: 'PAYMENT_SUBMITTED' };
-    }
-
-    // 2. Insert into payments table
-    const { error: paymentError } = await (supabase.from('payments') as any).insert({
-      id: paymentId,
-      deal_id: dealId,
-      direction: 'in',
-      amount_centavos: data.amountCentavos,
-      currency: 'PHP',
-      reference_number: data.referenceNumber.trim().toUpperCase(),
-      proof_path: data.proofFilePath || null,
-      status: 'submitted',
-    });
-
-    if (paymentError) {
-      if (paymentError.code === '23505') {
-        throw new Error(
-          `Bank reference number "${data.referenceNumber}" has already been used in another transaction. Duplicate references are rejected to prevent fraud.`
-        );
-      }
-      console.warn('Payment insert error, proceeding with state transition:', paymentError.message);
-    }
-
-    // 3. Log payment event
-    await (supabase.from('payment_events') as any).insert({
-      deal_id: dealId,
-      idempotency_key: idempotencyKey,
-      event_type: 'PAYMENT_SUBMITTED',
-      payload: data,
-    });
-
-    // 4. Move state machine to PAYMENT_SUBMITTED
-    await (supabase.rpc as any)('transition_deal', {
-      p_deal_id: dealId,
-      p_target_status: 'PAYMENT_SUBMITTED',
-      p_action: 'Buyer Submitted QR Ph Payment Receipt',
-      p_note: `Reference: ${data.referenceNumber} (₱${(data.amountCentavos / 100).toFixed(2)})`,
-      p_metadata: {
-        paymentId,
-        referenceNumber: data.referenceNumber,
-      },
-    });
-
+    references[reference] = { dealId, paymentId };
+    localStorage.setItem(storageKey, JSON.stringify(references));
+    saveDemoDeal({ ...deal, status: 'PAYMENT_SUBMITTED' });
     return { paymentId, status: 'PAYMENT_SUBMITTED' };
   }
 
   async confirmPayment(
     dealId: string,
     staffId: string,
-    data: {
-      bankReference: string;
-      verifiedAmountCentavos: number;
-      idempotencyKey?: string;
-    }
+    data: { bankReference: string; verifiedAmountCentavos: number; idempotencyKey?: string },
   ): Promise<{ success: boolean }> {
-    const idempotencyKey = data.idempotencyKey || `verify-${dealId}-${data.bankReference}`;
-
-    // Update payment record
-    await (supabase.from('payments') as any)
-      .update({
-        status: 'verified',
-        reviewed_by: staffId,
-        reviewed_at: new Date().toISOString(),
-      })
-      .eq('deal_id', dealId)
-      .eq('direction', 'in');
-
-    // Move state to HELD
-    await (supabase.rpc as any)('transition_deal', {
-      p_deal_id: dealId,
-      p_target_status: 'HELD',
-      p_action: 'Staff Verified QR Ph Deposit & Protected Funds',
-      p_note: `Verified by staff #${staffId.slice(0, 8)}. Bank Ref: ${data.bankReference}`,
-      p_metadata: {
-        staffId,
-        bankReference: data.bankReference,
-        verifiedAmount: data.verifiedAmountCentavos,
-      },
-    });
-
-    // Log staff action
-    await (supabase.from('staff_actions') as any).insert({
-      staff_id: staffId,
-      action: 'VERIFY_PAYMENT',
-      target_deal_id: dealId,
-      metadata: data,
-    });
-
+    if (!isDemoMode) {
+      return invokePayment('staff-review-payment', { dealId, decision: 'verify', bankReference: data.bankReference });
+    }
+    const deal = getDemoPaymentDeal(dealId);
+    if (deal.status !== 'PAYMENT_SUBMITTED' || getDealAmounts(deal).buyerDeposit !== data.verifiedAmountCentavos) {
+      throw new Error('The deposit cannot be verified.');
+    }
+    localStorage.setItem('SAFESWAP_DEMO_VERIFIER:' + dealId, staffId);
+    saveDemoDeal({ ...deal, status: 'HELD' });
     return { success: true };
   }
 
   async rejectPayment(
     dealId: string,
-    staffId: string,
-    reason: string
+    _staffId: string,
+    reason: string,
   ): Promise<{ success: boolean }> {
-    if (!reason || reason.trim().length < 5) {
-      throw new Error('A specific rejection reason is required (min 5 characters).');
-    }
-
-    await (supabase.from('payments') as any)
-      .update({
-        status: 'rejected',
-        reviewed_by: staffId,
-        reviewed_at: new Date().toISOString(),
-        reject_reason: reason,
-      })
-      .eq('deal_id', dealId)
-      .eq('direction', 'in');
-
-    await (supabase.rpc as any)('transition_deal', {
-      p_deal_id: dealId,
-      p_target_status: 'PAYMENT_REJECTED',
-      p_action: 'Staff Rejected Payment Receipt',
-      p_note: reason,
-      p_metadata: { staffId, reason },
-    });
-
-    await (supabase.from('staff_actions') as any).insert({
-      staff_id: staffId,
-      action: 'REJECT_PAYMENT',
-      target_deal_id: dealId,
-      metadata: { reason },
-    });
-
+    if (!reason || reason.trim().length < 5) throw new Error('A specific rejection reason is required.');
+    if (!isDemoMode) return invokePayment('staff-review-payment', { dealId, decision: 'reject', reason });
+    saveDemoDeal({ ...getDemoPaymentDeal(dealId), status: 'PAYMENT_REJECTED' });
     return { success: true };
   }
 
@@ -270,29 +208,36 @@ export class ManualQrphProvider implements PaymentProvider {
     dealId: string,
     staffId?: string
   ): Promise<PayoutInstructions> {
-    const { data: deal } = await supabase
-      .from('deals')
-      .select('*, seller:profiles!deals_seller_id_fkey(display_name, email)')
-      .eq('id', dealId)
-      .single();
+    let targetDeal;
+    let payoutMethod;
+    if (isDemoMode) {
+      targetDeal = getDemoPaymentDeal(dealId);
+      if (getDemoClaims().some((claim) => claim.deal_id === dealId && !claim.resolved_at)) {
+        throw new Error('Resolve the inspection claim before disbursing payout.');
+      }
+    } else {
+      const deal = await supabase.from('deals').select('*, seller:profiles!deals_seller_id_fkey(display_name,email)')
+        .eq('id', dealId).single();
+      if (deal.error) throw deal.error;
+      targetDeal = deal.data;
+      const pending = await supabase.from('inspection_claims').select('id').eq('deal_id', dealId).is('resolved_at', null).limit(1);
+      if (pending.error) throw pending.error;
+      if (pending.data?.length) throw new Error('Resolve the inspection claim before disbursing payout.');
+      const account = await supabase.from('seller_payout_methods').select('*')
+        .eq('seller_id', targetDeal.seller_id).eq('is_default', true).maybeSingle();
+      if (account.error) throw account.error;
+      if (!account.data) throw new Error('The seller has not provided a payout method.');
+      payoutMethod = account.data;
+    }
 
-    const targetDeal = deal || FALLBACK_DEALS.find((d) => d.id === dealId) || FALLBACK_DEALS[0];
-    const payoutAmountCentavos = targetDeal.price_amount; // seller gets full price, service fee is paid by buyer
-
-    // Fetch seller payout method
-    const { data: payoutMethod } = await (supabase.from('seller_payout_methods') as any)
-      .select('*')
-      .eq('seller_id', targetDeal.seller_id)
-      .eq('is_default', true)
-      .maybeSingle();
-
+    const payoutAmountCentavos = getDealAmounts(targetDeal).sellerPayout;
     const rawAccount = payoutMethod?.account_number || '0918-999-4321';
     const masked = rawAccount.length > 4
       ? `•••• •••• ${rawAccount.slice(-4)}`
       : '••••';
 
     // Log reveal if requested by staff
-    if (staffId) {
+    if (staffId && !isDemoMode) {
       await (supabase.from('staff_actions') as any).insert({
         staff_id: staffId,
         action: 'REVEAL_PAYOUT_DETAILS',
@@ -327,53 +272,20 @@ export class ManualQrphProvider implements PaymentProvider {
       throw new Error('A valid bank/InstaPay payout reference number is required.');
     }
 
-    // 1. Check four-eyes rule: same staff cannot both verify payment and release payout
-    const { data: inPayment } = await (supabase.from('payments') as any)
-      .select('reviewed_by')
-      .eq('deal_id', dealId)
-      .eq('direction', 'in')
-      .eq('status', 'verified')
-      .maybeSingle();
-
-    if (inPayment?.reviewed_by && inPayment.reviewed_by === staffId) {
-      throw new Error(
-        'Four-Eyes Compliance Violation: The staff member who verified the buyer payment cannot approve the payout for the same transaction.'
-      );
+    if (!isDemoMode) {
+      return invokePayment('staff-record-payout', {
+        dealId, payoutReference: data.payoutReference, proofFilePath: data.proofFilePath,
+      });
     }
-
-    // 2. Insert payout payment record
-    await (supabase.from('payments') as any).insert({
-      deal_id: dealId,
-      direction: 'out',
-      amount_centavos: 100, // calculated from deal
-      currency: 'PHP',
-      reference_number: data.payoutReference.trim().toUpperCase(),
-      proof_path: data.proofFilePath || null,
-      status: 'completed',
-      reviewed_by: staffId,
-      reviewed_at: new Date().toISOString(),
-    });
-
-    // 3. Move state to RELEASED
-    await (supabase.rpc as any)('transition_deal', {
-      p_deal_id: dealId,
-      p_target_status: 'RELEASED',
-      p_action: 'Staff Disbursed Seller Payout via InstaPay/QR Ph',
-      p_note: `Disbursed by staff #${staffId.slice(0, 8)}. Payout Ref: ${data.payoutReference}`,
-      p_metadata: {
-        staffId,
-        payoutReference: data.payoutReference,
-      },
-    });
-
-    // 4. Log staff audit
-    await (supabase.from('staff_actions') as any).insert({
-      staff_id: staffId,
-      action: 'EXECUTE_PAYOUT',
-      target_deal_id: dealId,
-      metadata: data,
-    });
-
+    const deal = getDemoPaymentDeal(dealId);
+    if (!['CONFIRMED', 'PAYOUT_PENDING'].includes(deal.status)
+      || getDemoClaims().some((claim) => claim.deal_id === dealId && !claim.resolved_at)) {
+      throw new Error('The deal is not ready for payout.');
+    }
+    if (localStorage.getItem('SAFESWAP_DEMO_VERIFIER:' + dealId) === staffId) {
+      throw new Error('A different staff member must record this payout.');
+    }
+    saveDemoDeal({ ...deal, status: 'RELEASED' });
     return { success: true };
   }
 

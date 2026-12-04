@@ -49,14 +49,22 @@ export function toMajorUnits(minorAmount: number): number {
   return minorAmount / 100;
 }
 
-/**
- * SafeSwap standard escrow service fee calculation (3% default)
- */
+export const STANDARD_SERVICE_FEE_BPS = 300;
+export const STANDARD_SERVICE_FEE_LABEL = `${STANDARD_SERVICE_FEE_BPS / 100}%`;
+
+/** Round once to the nearest centavo. Existing deals use their stored fee. */
 export function calculateServiceFee(
   amountInMinorUnits: number,
-  feeRate = 0.03
+  feeRate = STANDARD_SERVICE_FEE_BPS / 10_000
 ): number {
-  return Math.round(amountInMinorUnits * feeRate);
+  return Math.round((amountInMinorUnits * Math.round(feeRate * 10_000)) / 10_000);
+}
+
+export function getDealAmounts(deal: { price_amount: number; service_fee_amount: number }) {
+  return {
+    buyerDeposit: deal.price_amount + deal.service_fee_amount,
+    sellerPayout: deal.price_amount,
+  };
 }
 
 /**

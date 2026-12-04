@@ -108,7 +108,8 @@ SET search_path = public
 AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.profiles
-    WHERE id = (select auth.uid()) AND role IN ('staff', 'admin')
+    -- This function is created in the same migration that adds the staff enum value.
+    WHERE id = (select auth.uid()) AND role::text IN ('staff', 'admin')
   );
 $$;
 

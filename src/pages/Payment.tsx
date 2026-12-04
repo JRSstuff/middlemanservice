@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Navigate, useParams, useNavigate } from 'react-router-dom';
 import { useDeal } from '@/hooks/useDeal';
+import { useAuth } from '@/hooks/useAuth';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import {
   Card,
@@ -12,7 +13,7 @@ import {
 } from '@/components/ui';
 import { manualQrphProvider } from '@/lib/manual-qrph-provider';
 import type { PaymentInstructions } from '@/lib/payment-provider';
-import { formatMoney, truncateId } from '@/lib/format';
+import { formatMoney, getDealAmounts, truncateId } from '@/lib/format';
 import {
   ShieldCheck,
   Copy,
@@ -27,10 +28,12 @@ import {
 export const Payment: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { isOnline } = useOnlineStatus();
-  const { data: deal, isLoading, refetch } = useDeal(id);
+  const { data: deal, isLoading, isError, refetch } = useDeal(id);
 
   const [instructions, setInstructions] = useState<PaymentInstructions | null>(null);
+  const [instructionsError, setInstructionsError] = useState<string>();
   const [referenceNumber, setReferenceNumber] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -40,10 +43,15 @@ export const Payment: React.FC = () => {
   const [timeLeft, setTimeLeft] = useState('71:59:45');
 
   useEffect(() => {
-    if (id) {
-      manualQrphProvider.createPaymentInstructions(id).then(setInstructions);
-    }
-  }, [id]);
+    if (!id || !deal || user?.id !== deal.buyer_id) return;
+    let current = true;
+    setInstructions(null);
+    setInstructionsError(undefined);
+    manualQrphProvider.createPaymentInstructions(id)
+      .then((result) => { if (current) setInstructions(result); })
+      .catch((error: Error) => { if (current) setInstructionsError(error.message); });
+    return () => { current = false; };
+  }, [id, deal?.buyer_id, user?.id]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -75,7 +83,7 @@ export const Payment: React.FC = () => {
 
   const handleSubmitProof = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!id || !deal) return;
+    if (!id || !deal || user?.id !== deal.buyer_id) return;
 
     if (!isOnline) {
       showToast.error('Connection Required', 'Payment proof submission requires an active internet connection.');
@@ -89,7 +97,7 @@ export const Payment: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const totalCentavos = deal.price_amount + deal.service_fee_amount;
+      const totalCentavos = getDealAmounts(deal).buyerDeposit;
       await manualQrphProvider.submitPaymentProof(id, {
         referenceNumber: referenceNumber.trim(),
         amountCentavos: totalCentavos,
@@ -106,6 +114,8 @@ export const Payment: React.FC = () => {
     }
   };
 
+  if (deal && user?.id !== deal.buyer_id) return <Navigate to={`/deals/${deal.id}`} replace />;
+  if (isError || instructionsError) return <p role="alert">{instructionsError || 'Payment details are unavailable.'}</p>;
   if (isLoading || !instructions || !deal) {
     return (
       <div className="max-w-md mx-auto space-y-4 py-8">
@@ -155,7 +165,7 @@ export const Payment: React.FC = () => {
           <div>
             <h2 className="text-lg font-bold text-ink">Payment Verified &amp; Funds Protected</h2>
             <p className="text-xs text-ink-muted mt-1 max-w-sm mx-auto">
-              Your deposit of {formatMoney(deal.price_amount + deal.service_fee_amount, deal.price_currency)} is held safely in escrow. The seller cannot withdraw until you confirm receipt.
+              Your deposit of {formatMoney(getDealAmounts(deal).buyerDeposit, deal.price_currency)} is held in escrow. Approve payout after you confirm receipt.
             </p>
           </div>
           <Button variant="primary" onClick={() => navigate(`/deals/${deal.id}`)}>

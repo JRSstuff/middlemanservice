@@ -1,4 +1,10 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { InspectionClaimQueue } from '@/components/deal/InspectionClaimQueue';
+import { useStaffClaims } from '@/hooks/useInspection';
+import { STATUS_META } from '@/lib/state-machine';
+import { isDemoMode } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useDeals, type DealWithParticipants } from '@/hooks/useDeals';
 import {
@@ -11,7 +17,7 @@ import {
   EmptyState,
   showToast,
 } from '@/components/ui';
-import { formatMoney, formatDate, truncateId } from '@/lib/format';
+import { formatMoney, getDealAmounts, truncateId } from '@/lib/format';
 import { manualQrphProvider } from '@/lib/manual-qrph-provider';
 import {
   ShieldCheck,
@@ -26,10 +32,11 @@ import {
   LockKey,
 } from '@phosphor-icons/react';
 
-type QueueTab = 'verify' | 'payouts' | 'disputes' | 'all';
+type QueueTab = 'verify' | 'payouts' | 'disputes' | 'claims' | 'all';
 
 export const StaffConsole: React.FC = () => {
-  const { user, profile } = useAuth();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<QueueTab>('verify');
 
   // Dialog states
@@ -43,7 +50,12 @@ export const StaffConsole: React.FC = () => {
   const [amountMismatch, setAmountMismatch] = useState(false);
 
   // In production, queries supabase for deals in review states
-  const { data: deals = [], isLoading, refetch } = useDeals();
+  const { data: deals = [], isLoading, isError, refetch } = useDeals('all', true);
+  const { data: claims = [], isError: claimError, isLoading: claimsLoading } = useStaffClaims();
+  const hasOpenClaim = (dealId: string) => claims.some((claim) => claim.deal_id === dealId && !claim.resolved_at);
+  async function refreshQueues() {
+    await Promise.all([refetch(), queryClient.invalidateQueries({ queryKey: ['deal'] })]);
+  }
 
   // Filter queues
   const verifyQueue = deals.filter((d) => d.status === 'PAYMENT_SUBMITTED');
@@ -62,7 +74,7 @@ export const StaffConsole: React.FC = () => {
   const handleOpenVerify = (deal: DealWithParticipants) => {
     setSelectedDeal(deal);
     setReviewMode('verify');
-    setBankRef(`BDO-VERIF-${Math.floor(100000 + Math.random() * 900000)}`);
+    setBankRef(isDemoMode ? `BDO-VERIF-${Math.floor(100000 + Math.random() * 900000)}` : '');
     setRejectReason('');
     setAmountMismatch(false);
   };
@@ -70,18 +82,18 @@ export const StaffConsole: React.FC = () => {
   const handleOpenPayout = async (deal: DealWithParticipants) => {
     setSelectedDeal(deal);
     setReviewMode('payout');
-    setPayoutRef(`INSTAPAY-${Math.floor(100000 + Math.random() * 900000)}`);
+    setPayoutRef(isDemoMode ? `INSTAPAY-${Math.floor(100000 + Math.random() * 900000)}` : '');
     setRevealedAccount(null);
   };
 
   const handleRevealSellerAccount = async () => {
-    if (!selectedDeal) return;
+    if (!selectedDeal || hasOpenClaim(selectedDeal.id) || claimError || claimsLoading) return;
     try {
       const instructions = await manualQrphProvider.createPayoutInstructions(
         selectedDeal.id,
         user?.id || 'staff-001'
       );
-      setRevealedAccount(instructions.sellerAccountNumberRaw || '0917-882-9901');
+      setRevealedAccount(instructions.sellerAccountNumberRaw || null);
       showToast.info('Account Revealed', 'Staff reveal action has been logged in audit trail.');
     } catch (err: any) {
       showToast.error('Could not reveal account', err.message);
@@ -101,12 +113,12 @@ export const StaffConsole: React.FC = () => {
         user?.id || '00000000-0000-0000-0000-000000000003',
         {
           bankReference: bankRef,
-          verifiedAmountCentavos: selectedDeal.price_amount + selectedDeal.service_fee_amount,
+          verifiedAmountCentavos: getDealAmounts(selectedDeal).buyerDeposit,
         }
       );
       showToast.success('Deposit Verified', 'Deal moved to HELD. Funds protected in escrow account.');
       setReviewMode(null);
-      refetch();
+      await refreshQueues();
     } catch (err: any) {
       showToast.error('Verification failed', err.message);
     } finally {
@@ -128,7 +140,7 @@ export const StaffConsole: React.FC = () => {
       );
       showToast.info('Payment Rejected', 'Buyer has been requested to submit valid proof.');
       setReviewMode(null);
-      refetch();
+      await refreshQueues();
     } catch (err: any) {
       showToast.error('Rejection failed', err.message);
     } finally {
@@ -137,7 +149,7 @@ export const StaffConsole: React.FC = () => {
   };
 
   const handleConfirmPayout = async () => {
-    if (!selectedDeal || !payoutRef) return;
+    if (!selectedDeal || !payoutRef || hasOpenClaim(selectedDeal.id) || claimError || claimsLoading) return;
     setIsProcessing(true);
     try {
       await manualQrphProvider.confirmPayout(
@@ -149,7 +161,7 @@ export const StaffConsole: React.FC = () => {
       );
       showToast.success('Payout Disbursed', 'Seller payment released via QR Ph / InstaPay.');
       setReviewMode(null);
-      refetch();
+      await refreshQueues();
     } catch (err: any) {
       showToast.error('Payout failed', err.message);
     } finally {
@@ -220,6 +232,9 @@ export const StaffConsole: React.FC = () => {
           </span>
         </button>
 
+        <Button size="sm" variant={activeTab === 'claims' ? 'primary' : 'secondary'} onClick={() => setActiveTab('claims')}>
+          Inspection Claims ({claims.filter((claim) => !claim.resolved_at).length})
+        </Button>
         <button
           onClick={() => setActiveTab('all')}
           className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
@@ -231,7 +246,10 @@ export const StaffConsole: React.FC = () => {
       </div>
 
       {/* Queue Content */}
-      {isLoading ? (
+      {activeTab === 'claims' ? (
+        claimError ? <p role="alert">Could not load inspection claims.</p>
+          : claimsLoading ? <Skeleton.Card /> : <InspectionClaimQueue claims={claims} deals={deals} />
+      ) : isError ? <p role="alert">Could not load staff deals.</p> : isLoading ? (
         <div className="space-y-3">
           <Skeleton.Card />
           <Skeleton.Card />
@@ -247,7 +265,7 @@ export const StaffConsole: React.FC = () => {
       ) : (
         <div className="space-y-3">
           {currentList.map((deal) => {
-            const expectedCentavos = deal.price_amount + deal.service_fee_amount;
+            const expectedCentavos = getDealAmounts(deal).buyerDeposit;
             return (
               <Card key={deal.id} padding="md" className="hover:border-ink transition-colors">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -260,21 +278,11 @@ export const StaffConsole: React.FC = () => {
                       <span className="text-xs text-ink-muted">Buyer: {deal.buyer?.display_name || 'Buyer'}</span>
                       <span className="text-xs text-ink-muted">&rarr;</span>
                       <span className="text-xs text-ink-muted">Seller: {deal.seller?.display_name || 'Seller'}</span>
-                      <Badge
-                        variant={
-                          deal.status === 'PAYMENT_SUBMITTED'
-                            ? 'warning'
-                            : deal.status === 'HELD'
-                            ? 'success'
-                            : 'info'
-                        }
-                        size="sm"
-                        dot
-                      >
-                        {deal.status}
+                      <Badge variant={STATUS_META[deal.status].badgeVariant} size="sm" dot>
+                        {STATUS_META[deal.status].label}
                       </Badge>
                     </div>
-                    <h3 className="font-bold text-base text-ink">{deal.title}</h3>
+                    <h3 className="font-bold text-base text-ink"><Link className="underline" to={`/deals/${deal.id}`}>{deal.title}</Link></h3>
                     <p className="text-xs text-ink-muted line-clamp-1">
                       Inspection Terms: {deal.terms}
                     </p>
@@ -299,15 +307,17 @@ export const StaffConsole: React.FC = () => {
                       </Button>
                     )}
 
-                    {['CONFIRMED', 'PAYOUT_PENDING'].includes(deal.status) && (
+                    {['CONFIRMED', 'PAYOUT_PENDING'].includes(deal.status) && (hasOpenClaim(deal.id)
+                      ? <Badge variant="warning" size="sm">Inspection claim open</Badge> : (
                       <Button
+                        disabled={claimError || claimsLoading}
                         size="sm"
                         variant="primary"
                         onClick={() => handleOpenPayout(deal)}
                       >
                         Process Payout
                       </Button>
-                    )}
+                    ))}
 
                     {deal.status === 'HELD' && (
                       <Badge variant="success" size="sm">
@@ -351,13 +361,13 @@ export const StaffConsole: React.FC = () => {
                   <span className="font-mono">{formatMoney(selectedDeal.price_amount, selectedDeal.price_currency)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-ink-muted">3% Service Fee:</span>
+                  <span className="text-ink-muted">Service fee:</span>
                   <span className="font-mono">{formatMoney(selectedDeal.service_fee_amount, selectedDeal.price_currency)}</span>
                 </div>
                 <div className="flex justify-between pt-1 border-t border-border font-bold text-sm">
                   <span>Required Bank Transfer Amount:</span>
                   <span className="font-mono text-ink">
-                    {formatMoney(selectedDeal.price_amount + selectedDeal.service_fee_amount, selectedDeal.price_currency)}
+                    {formatMoney(getDealAmounts(selectedDeal).buyerDeposit, selectedDeal.price_currency)}
                   </span>
                 </div>
               </div>
@@ -472,7 +482,7 @@ export const StaffConsole: React.FC = () => {
                   <span className="text-ink-muted">Account Number:</span>
                   <div className="flex items-center gap-2">
                     <span className="font-mono font-bold">
-                      {revealedAccount || '•••• •••• 4321'}
+                      {revealedAccount || '•••• ••••'}
                     </span>
                     {!revealedAccount && (
                       <button
@@ -518,6 +528,7 @@ export const StaffConsole: React.FC = () => {
                 variant="primary"
                 onClick={handleConfirmPayout}
                 isLoading={isProcessing}
+                disabled={!revealedAccount || payoutRef.trim().length < 4 || hasOpenClaim(selectedDeal.id) || claimError || claimsLoading}
               >
                 Confirm Payout Disbursed
               </Button>

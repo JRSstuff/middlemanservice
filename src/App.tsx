@@ -3,6 +3,8 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary, type FallbackProps } from 'react-error-boundary';
 import { queryClient } from '@/lib/query-client';
+import { AuthProvider } from '@/hooks/useAuth';
+import { AuthGuard } from '@/components/auth/AuthGuard';
 import { AppShell } from '@/components/layout/AppShell';
 import { SafeSwapToaster, ErrorState, Skeleton } from '@/components/ui';
 
@@ -64,26 +66,32 @@ export function App() {
     <ErrorBoundary FallbackComponent={GlobalErrorFallback} onError={logErrorToSentry}>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <Suspense fallback={<PageLoader />}>
-            <Routes>
-              {/* App Shell routes */}
-              <Route path="/" element={<AppShell />}>
-                <Route index element={<Dashboard />} />
-                <Route path="deals/new" element={<NewDeal />} />
-                <Route path="deals/:id" element={<DealDetail />} />
-                <Route path="deals/:id/pay" element={<Payment />} />
-                <Route path="deals/:id/dispute" element={<Dispute />} />
-                <Route path="disputes" element={<Dispute />} />
-                <Route path="notifications" element={<Notifications />} />
-                <Route path="profile" element={<Profile />} />
-                <Route path="auth" element={<SignIn />} />
-                <Route path="staff" element={<StaffConsole />} />
-                <Route path="gallery" element={<ComponentGallery />} />
-                <Route path="404" element={<NotFound />} />
-                <Route path="*" element={<Navigate to="/404" replace />} />
-              </Route>
-            </Routes>
-          </Suspense>
+          <AuthProvider>
+            <Suspense fallback={<PageLoader />}>
+              <Routes>
+                {/* App Shell routes */}
+                <Route path="/" element={<AppShell />}>
+                  <Route path="auth" element={<SignIn />} />
+                  <Route element={<AuthGuard />}>
+                    <Route index element={<Dashboard />} />
+                    <Route path="deals/new" element={<NewDeal />} />
+                    <Route path="deals/:id" element={<DealDetail />} />
+                    <Route path="deals/:id/pay" element={<Payment />} />
+                    <Route path="deals/:id/dispute" element={<Dispute />} />
+                    <Route path="disputes" element={<Dispute />} />
+                    <Route path="notifications" element={<Notifications />} />
+                    <Route path="profile" element={<Profile />} />
+                  </Route>
+                  <Route element={<AuthGuard staffOnly />}>
+                    <Route path="staff" element={<StaffConsole />} />
+                  </Route>
+                  <Route path="gallery" element={<ComponentGallery />} />
+                  <Route path="404" element={<NotFound />} />
+                  <Route path="*" element={<Navigate to="/404" replace />} />
+                </Route>
+              </Routes>
+            </Suspense>
+          </AuthProvider>
           <SafeSwapToaster />
         </BrowserRouter>
       </QueryClientProvider>

@@ -34,6 +34,8 @@ if (typeof window !== 'undefined') {
   persistQueryClient({
     queryClient,
     persister: queryPersister,
-    maxAge: 1000 * 60 * 60 * 24, // 24 hours
+    maxAge: 1000 * 60 * 60 * 24,
+    buster: 'account-scoped-v2',
+    dehydrateOptions: { shouldDehydrateQuery: () => false }, // 24 hours
   });
 }

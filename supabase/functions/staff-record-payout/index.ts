@@ -28,11 +28,6 @@ serve(async (req: Request) => {
       });
     }
 
-    const supabaseAdmin = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    );
-
     const supabaseUser = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_ANON_KEY') ?? '',
@@ -46,85 +41,18 @@ serve(async (req: Request) => {
       });
     }
 
-    const { data: profile } = await supabaseAdmin
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
-
-    if (!profile || !['staff', 'admin'].includes(profile.role)) {
-      return new Response(JSON.stringify({ error: 'Staff access required' }), {
-        status: 403,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    const body = await req.json();
-    const { dealId, payoutReference, proofFilePath } = payoutSchema.parse(body);
-
-    // Fetch deal
-    const { data: deal } = await supabaseAdmin
-      .from('deals')
-      .select('*')
-      .eq('id', dealId)
-      .single();
-
-    if (!deal) {
-      return new Response(JSON.stringify({ error: 'Deal not found' }), {
-        status: 404,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    // FOUR-EYES RULE: Check who verified the incoming payment
-    const { data: inPayment } = await supabaseAdmin
-      .from('payments')
-      .select('reviewed_by')
-      .eq('deal_id', dealId)
-      .eq('direction', 'in')
-      .eq('status', 'verified')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (inPayment?.reviewed_by && inPayment.reviewed_by === user.id) {
-      return new Response(
-        JSON.stringify({
-          error: 'Four-Eyes Rule Violation: The staff member who verified the buyer deposit cannot also authorize the seller payout.',
-        }),
-        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-
-    // Record payout payment
-    await supabaseAdmin.from('payments').insert({
-      deal_id: dealId,
-      direction: 'out',
-      amount_centavos: deal.price_amount,
-      currency: deal.price_currency,
-      reference_number: payoutReference.trim().toUpperCase(),
-      proof_path: proofFilePath || null,
-      status: 'completed',
-      reviewed_by: user.id,
-      reviewed_at: new Date().toISOString(),
-    });
-
-    // Execute transition to RELEASED
-    await supabaseAdmin.rpc('transition_deal', {
+    const { dealId, payoutReference, proofFilePath } = payoutSchema.parse(await req.json());
+    const { error } = await supabaseUser.rpc('record_seller_payout', {
       p_deal_id: dealId,
-      p_target_status: 'RELEASED',
-      p_action: 'Staff Disbursed Seller Payout via InstaPay/QR Ph',
-      p_note: `Disbursed by staff #${user.id.slice(0, 8)}. Payout Ref: ${payoutReference.trim().toUpperCase()}`,
-      p_metadata: { staffId: user.id, payoutReference },
+      p_reference: payoutReference,
+      p_proof_path: proofFilePath,
     });
-
-    // Log staff action
-    await supabaseAdmin.from('staff_actions').insert({
-      staff_id: user.id,
-      action: 'EXECUTE_PAYOUT',
-      target_deal_id: dealId,
-      metadata: { payoutReference, amountCentavos: deal.price_amount },
-    });
+    if (error) {
+      return new Response(JSON.stringify({ error: error.message }), {
+        status: error.code === '42501' ? 403 : 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     return new Response(
       JSON.stringify({ success: true, status: 'RELEASED' }),

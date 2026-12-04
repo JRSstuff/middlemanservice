@@ -75,8 +75,15 @@ Dedicated operational interface for SafeSwap escrow officers. Allows staff to ma
 
 ---
 
-### 5. 1-Click Simulation Personas & Prototype Auth (`/auth`)
-Instant role switching for prototype testing and evaluation. Allows evaluators and developers to toggle between **Buyer Alex**, **Seller Maria**, and **Staff Specialist** with a single click, completely eliminating email confirmation roadblocks.
+### 5. Local demo accounts (`/auth`)
+
+Choose a persona on `/auth` in local demo mode. Use **Switch demo role** or sign out to switch accounts. The persona buttons require no passwords.
+
+| Role | Demo persona | Demo email |
+| :--- | :--- | :--- |
+| Buyer | Buyer Alex | `buyer@safeswap.dev` |
+| Seller | Seller Maria | `seller@safeswap.dev` |
+| Staff | Staff Escrow Specialist | `staff@safeswap.dev` |
 
 | Desktop View | Mobile View |
 | :---: | :---: |
@@ -231,6 +238,9 @@ stateDiagram-v2
 ## 🚀 Local Development Flow
 
 ### Setup & Installation
+
+Install Git and Node.js 24 with npm. Run these commands in PowerShell on Windows or in a shell on macOS and Linux:
+
 ```bash
 # Clone repository
 git clone https://github.com/JRSstuff/middlemanservice.git
@@ -239,7 +249,7 @@ cd middlemanservice
 # Install dependencies
 npm install
 
-# Configure environment variables
+# Create the demo environment (leave the example values in place)
 cp .env.example .env
 ```
 
@@ -249,15 +259,18 @@ npm run dev
 ```
 Open [http://localhost:5173](http://localhost:5173) in your browser.
 
+Open `/auth` and choose **Seller Maria**. Open the seeded MacBook deal and record a sample tracking number. In the same browser profile, choose **Switch demo role**, sign in as **Buyer Alex**, and reopen the deal to verify the tracking number. Select **Confirm Receipt** to start the 24-hour unboxing window and the eligible 7-day hardware warranty. **Approve Seller Payout** is a separate action. An open inspection claim holds a pending payout for staff review. Buyers can still file claims after disbursement until the applicable deadline.
+
+Demo state lives in the current browser profile. Use sample information only. To test real accounts, shared data, or evidence uploads, point `.env` at a test Supabase project, apply the numbered migrations, and deploy the payment Edge Functions there. Use a publishable or anon key in the frontend.
+
 > [!TIP]
 > **Browser Cache Tip**: If you previously had the dev server open, perform a hard refresh (`Ctrl + Shift + R` on Windows/Linux or `Cmd + Shift + R` on macOS) to clear any cached service worker scripts and load fresh modules.
 
 ### Run Tests & Build Verification
 ```bash
-# Run all 58 Vitest unit and integration tests
+# Run lint, unit tests, and production build
+npm run lint
 npm test
-
-# Run production build and TypeScript check
 npm run build
 ```
 
@@ -268,7 +281,7 @@ npm run build
 Authorized staff members can access the Staff Console at `/staff` to review incoming payments, disburse seller funds, and handle disputes under an auditable workflow.
 
 ### How Staff Verify a Payment:
-1. Navigate to `/staff` (accessible in dev mode or with staff persona).
+1. Sign in with a staff account or the local staff persona and open `/staff`.
 2. On the **Incoming Payments** tab, select a pending transaction in `PAYMENT_SUBMITTED` status.
 3. Review the buyer's uploaded proof receipt and stated reference number against SafeSwap's banking/e-wallet app statement.
 4. Verify the exact amount received matches the required total centavos.
@@ -276,7 +289,7 @@ Authorized staff members can access the Staff Console at `/staff` to review inco
 6. **If invalid or amount mismatch**: Click **Reject**, select or type the rejection reason. The status changes to `PAYMENT_REJECTED`, notifying the buyer to resubmit proof.
 
 ### How Staff Record a Payout:
-1. Once a buyer confirms delivery inspection, the deal automatically moves to `PAYOUT_PENDING`.
+1. After the buyer confirms receipt and separately approves payout, the deal enters the staff payout queue.
 2. Staff navigate to `/staff` and switch to the **Seller Payouts** tab.
 3. Open the deal to reveal the seller's verified payout channel (GCash / Maya / Bank Name, Account Number, and Account Name).
 4. Perform the manual transfer via InstaPay or QR Ph in the corporate banking app for the exact net amount (`amount_centavos - fee_centavos`).

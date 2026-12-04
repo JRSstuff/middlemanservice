@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
+import { isDemoMode, supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 
 export function useRealtimeSubscription(dealId?: string) {
@@ -21,6 +21,7 @@ export function useRealtimeSubscription(dealId?: string) {
   }, [dealId, queryClient]);
 
   useEffect(() => {
+    if (isDemoMode || !user) return;
     let channel = supabase.channel(`deal-realtime-${dealId || 'global'}`);
 
     const setupChannel = () => {
@@ -99,7 +100,7 @@ export function useRealtimeSubscription(dealId?: string) {
       if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
       supabase.removeChannel(channel);
     };
-  }, [dealId, isStaff, handleDataRefresh]);
+  }, [dealId, isStaff, user, handleDataRefresh]);
 
   return {
     isReconnecting,

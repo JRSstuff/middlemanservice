@@ -27,6 +27,7 @@ export const DeliveryProofForm: React.FC<DeliveryProofFormProps> = ({
     handleSubmit,
     formState: { errors },
     reset,
+    setValue,
   } = useForm<DeliveryProofFormValues>({
     resolver: zodResolver(deliveryProofSchema),
     defaultValues: {
@@ -41,7 +42,7 @@ export const DeliveryProofForm: React.FC<DeliveryProofFormProps> = ({
     try {
       await transitionMutation.mutateAsync({
         targetStatus: 'DELIVERED',
-        action: 'Seller Marked Item Delivered',
+        action: 'Seller recorded shipment',
         note: values.trackingNumber
           ? `${values.carrier || 'Courier'} Tracking #${values.trackingNumber}`
           : values.notes || 'Delivery completed',
@@ -53,8 +54,9 @@ export const DeliveryProofForm: React.FC<DeliveryProofFormProps> = ({
         },
       });
 
-      showToast.success('Delivery Marked', 'Buyer has been notified to inspect and confirm receipt.');
+      showToast.success('Shipment recorded', 'The buyer can now confirm receipt.');
       reset();
+      setProofType('tracking_number');
       onOpenChange(false);
       onSuccess?.();
     } catch (err: any) {
@@ -70,22 +72,26 @@ export const DeliveryProofForm: React.FC<DeliveryProofFormProps> = ({
             <span className="p-1.5 bg-green rounded text-ink">
               <Package size={20} />
             </span>
-            <Dialog.Title>Mark Item / Service Delivered</Dialog.Title>
+            <Dialog.Title>Record Shipment</Dialog.Title>
           </div>
         </Dialog.Header>
 
         <Dialog.Description>
-          Provide proof of delivery (courier tracking or notes). The buyer will be given their agreed inspection window to confirm.
+          Add courier tracking or digital delivery notes. Inspection starts when receipt is confirmed.
         </Dialog.Description>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 my-4">
           <Select
             label="Proof Type"
             value={proofType}
-            onValueChange={(val: any) => setProofType(val)}
+            onValueChange={(value) => {
+              const kind = value as 'tracking_number' | 'notes';
+              setProofType(kind);
+              setValue('proofType', kind);
+              if (kind === 'notes') { setValue('carrier', ''); setValue('trackingNumber', ''); }
+            }}
           >
             <SelectItem value="tracking_number">Courier Tracking Number</SelectItem>
-            <SelectItem value="photo">Photo / File Evidence</SelectItem>
             <SelectItem value="notes">Digital Delivery / Completion Notes</SelectItem>
           </Select>
 
@@ -100,13 +106,15 @@ export const DeliveryProofForm: React.FC<DeliveryProofFormProps> = ({
               <Input
                 label="Tracking / Waybill Number"
                 placeholder="e.g. #LBC-9923812"
+                error={errors.trackingNumber?.message}
                 {...register('trackingNumber')}
               />
             </>
           )}
 
           <Input
-            label="Delivery Notes (Optional)"
+            label={proofType === 'notes' ? 'Delivery notes' : 'Delivery notes (optional)'}
+            error={errors.notes?.message}
             placeholder="Package handed to recipient / code repository transfer completed"
             hint="Any specific instructions for buyer during inspection"
             {...register('notes')}

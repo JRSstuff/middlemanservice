@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { useDeals } from '@/hooks/useDeals';
+import { formatDate, formatMoney } from '@/lib/format';
 import { Button, Card, Badge, EmptyState, Skeleton } from '@/components/ui';
 import { STATUS_META } from '@/lib/state-machine';
-import type { DealStatus } from '@/types/database';
 import {
   Handshake,
   Plus,
@@ -15,63 +15,12 @@ import {
   WarningCircle,
 } from '@phosphor-icons/react';
 
-interface MockDealDisplay {
-  id: string;
-  title: string;
-  counterparty: string;
-  myRole: 'Buyer' | 'Seller';
-  status: DealStatus;
-  amount: number;
-  currency: string;
-  updatedAt: string;
-}
-
 export const Dashboard: React.FC = () => {
   const { user, profile } = useAuth();
-  const { isOnline } = useOnlineStatus();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<'all' | 'active' | 'completed' | 'disputed'>('all');
-
-  // Initial mock/cached deals for demonstration
-  const [deals] = useState<MockDealDisplay[]>([
-    {
-      id: '11111111-1111-1111-1111-111111111111',
-      title: 'MacBook Pro M3 Max 16-inch 36GB',
-      counterparty: 'Seller Maria',
-      myRole: 'Buyer',
-      status: 'HELD',
-      amount: 17500000,
-      currency: 'PHP',
-      updatedAt: '10 mins ago',
-    },
-    {
-      id: '22222222-2222-2222-2222-222222222222',
-      title: 'Rolex Submariner Date 126610LN',
-      counterparty: 'Seller Maria',
-      myRole: 'Buyer',
-      status: 'DELIVERED',
-      amount: 72000000,
-      currency: 'PHP',
-      updatedAt: '2 hours ago',
-    },
-    {
-      id: '33333333-3333-3333-3333-333333333333',
-      title: 'Custom Web Application Development (Milestone 1)',
-      counterparty: 'Buyer Alex',
-      myRole: 'Seller',
-      status: 'CREATED',
-      amount: 5000000,
-      currency: 'PHP',
-      updatedAt: '1 day ago',
-    },
-  ]);
-
-  const filteredDeals = deals.filter((d) => {
-    if (filter === 'active') return ['CREATED', 'FUNDED', 'HELD', 'DELIVERED'].includes(d.status);
-    if (filter === 'completed') return ['CONFIRMED', 'CANCELLED', 'REFUNDED'].includes(d.status);
-    if (filter === 'disputed') return d.status === 'DISPUTED';
-    return true;
-  });
+  const { data: filteredDeals = [], isLoading, isError } = useDeals(filter);
+  const staff = profile?.role === 'staff' || profile?.role === 'admin';
 
   return (
     <div className="space-y-6">
@@ -89,9 +38,9 @@ export const Dashboard: React.FC = () => {
           <Button
             variant="primary"
             leftIcon={<Plus size={16} weight="bold" />}
-            onClick={() => navigate('/deals/new')}
+            onClick={() => navigate(staff ? '/staff' : '/deals/new')}
           >
-            Create Deal
+            {staff ? 'Open Staff Console' : 'Create Deal'}
           </Button>
         </div>
       </div>
@@ -114,15 +63,16 @@ export const Dashboard: React.FC = () => {
       </div>
 
       {/* Deals List */}
-      {filteredDeals.length === 0 ? (
+      {isLoading ? <Skeleton.Card /> : isError ? <p role="alert">Could not load your deals.</p>
+        : filteredDeals.length === 0 ? (
         <Card padding="lg">
           <EmptyState
             icon={<Handshake size={48} />}
             title="No deals found"
             description="Create your first middleman transaction to buy or sell with confidence."
             action={
-              <Button variant="primary" onClick={() => navigate('/deals/new')}>
-                Start SafeSwap Deal
+              <Button variant="primary" onClick={() => navigate(staff ? '/staff' : '/deals/new')}>
+                {staff ? 'Open Staff Console' : 'Start SafeSwap Deal'}
               </Button>
             }
           />
@@ -131,6 +81,7 @@ export const Dashboard: React.FC = () => {
         <div className="space-y-3">
           {filteredDeals.map((deal) => {
             const meta = STATUS_META[deal.status];
+            const isBuyer = user?.id === deal.buyer_id;
             return (
               <Link
                 key={deal.id}
@@ -145,10 +96,10 @@ export const Dashboard: React.FC = () => {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-mono font-medium text-ink-light">
-                          {deal.myRole.toUpperCase()}
+                          {isBuyer ? 'BUYER' : 'SELLER'}
                         </span>
                         <span className="text-xs text-ink-muted">•</span>
-                        <span className="text-xs text-ink-muted">{deal.counterparty}</span>
+                        <span className="text-xs text-ink-muted">{(isBuyer ? deal.seller : deal.buyer)?.display_name || 'Counterparty'}</span>
                         <Badge variant={meta.badgeVariant} size="sm" dot>
                           {meta.label}
                         </Badge>
@@ -156,14 +107,14 @@ export const Dashboard: React.FC = () => {
                       <h3 className="font-semibold text-base text-ink line-clamp-1">
                         {deal.title}
                       </h3>
-                      <p className="text-xs text-ink-light">Updated {deal.updatedAt}</p>
+                      <p className="text-xs text-ink-light">Updated {formatDate(deal.updated_at)}</p>
                     </div>
 
                     <div className="flex items-center justify-between sm:justify-end gap-4 border-t sm:border-t-0 pt-2 sm:pt-0 border-border">
                       <div className="text-left sm:text-right">
                         <p className="text-xs text-ink-muted">Escrow Amount</p>
                         <p className="font-mono font-bold text-base text-ink font-tabular">
-                          ₱{(deal.amount / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                          {formatMoney(deal.price_amount, deal.price_currency)}
                         </p>
                       </div>
                       <CaretRight size={20} className="text-ink-muted" />

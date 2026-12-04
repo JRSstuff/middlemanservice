@@ -1,7 +1,7 @@
 import React from 'react';
 import { Dialog, Button, showToast } from '@/components/ui';
 import { useTransitionDeal, type DealDetailData } from '@/hooks/useDeal';
-import { formatMoney } from '@/lib/format';
+import { formatMoney, getDealAmounts } from '@/lib/format';
 import { CheckCircle, ShieldCheck } from '@phosphor-icons/react';
 
 interface ConfirmReceiptDialogProps {
@@ -18,21 +18,21 @@ export const ConfirmReceiptDialog: React.FC<ConfirmReceiptDialogProps> = ({
   onSuccess,
 }) => {
   const transitionMutation = useTransitionDeal(deal.id);
-  const netSellerPayout = deal.price_amount - (deal.service_fee_amount || 0);
+  const { buyerDeposit, sellerPayout } = getDealAmounts(deal);
 
   const handleConfirm = async () => {
     try {
       await transitionMutation.mutateAsync({
         targetStatus: 'CONFIRMED',
-        action: 'Buyer Confirmed Delivery & Released Escrow',
-        note: `Funds released to seller ${deal.seller?.display_name || 'Seller'} minus service fee.`,
+        action: 'Buyer approved seller payout',
+        note: 'Staff will record the disbursement after sending payment.',
       });
 
-      showToast.success('Funds Released', 'Transaction completed successfully!');
+      showToast.success('Payout approved', 'Staff can process the seller payout.');
       onOpenChange(false);
       onSuccess?.();
     } catch (err: any) {
-      showToast.error('Release Failed', err.message || 'Could not release funds.');
+      showToast.error('Payout approval failed', err.message || 'Could not approve payout.');
     }
   };
 
@@ -44,29 +44,33 @@ export const ConfirmReceiptDialog: React.FC<ConfirmReceiptDialogProps> = ({
             <span className="p-1.5 bg-green rounded text-ink">
               <CheckCircle size={20} weight="fill" />
             </span>
-            <Dialog.Title>Confirm Receipt & Release Funds</Dialog.Title>
+            <Dialog.Title>Approve Seller Payout</Dialog.Title>
           </div>
         </Dialog.Header>
 
         <Dialog.Description>
-          Please verify that you have received and inspected the item/service according to the agreed terms.
+          Approve the seller payout after checking your order. You can still report issues before the applicable deadlines.
         </Dialog.Description>
 
         <div className="my-4 p-4 bg-cream border border-border rounded-md space-y-2 text-sm">
           <div className="flex justify-between">
-            <span className="text-ink-muted">Protected Escrow Balance:</span>
+            <span className="text-ink-muted">Item price:</span>
             <span className="font-mono font-medium">{formatMoney(deal.price_amount, deal.price_currency)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-ink-muted">SafeSwap Escrow Fee (3%):</span>
+            <span className="text-ink-muted">Service fee:</span>
             <span className="font-mono font-medium text-ink-muted">
-              -{formatMoney(deal.service_fee_amount, deal.price_currency)}
+              {formatMoney(deal.service_fee_amount, deal.price_currency)}
             </span>
           </div>
+          <div className="flex justify-between">
+            <span className="text-ink-muted">Buyer deposit:</span>
+            <span className="font-mono font-medium">{formatMoney(buyerDeposit, deal.price_currency)}</span>
+          </div>
           <div className="flex justify-between pt-2 border-t border-border font-bold text-base">
-            <span className="text-ink">Net Seller Disbursement:</span>
+            <span className="text-ink">Seller payout:</span>
             <span className="font-mono text-ink">
-              {formatMoney(netSellerPayout, deal.price_currency)}
+              {formatMoney(sellerPayout, deal.price_currency)}
             </span>
           </div>
         </div>
@@ -74,7 +78,7 @@ export const ConfirmReceiptDialog: React.FC<ConfirmReceiptDialogProps> = ({
         <div className="p-2.5 bg-lime rounded border border-ink/20 text-xs text-ink flex items-center gap-2 mb-4">
           <ShieldCheck size={20} className="shrink-0" />
           <span>
-            Once confirmed, our regulated payment partner will disburse funds to the seller. This action cannot be reversed.
+            Staff handle disbursement. An open inspection claim pauses payout.
           </span>
         </div>
 
@@ -87,7 +91,7 @@ export const ConfirmReceiptDialog: React.FC<ConfirmReceiptDialogProps> = ({
             isLoading={transitionMutation.isPending}
             onClick={handleConfirm}
           >
-            Yes, Release Funds
+            Approve payout
           </Button>
         </Dialog.Footer>
       </Dialog.Content>

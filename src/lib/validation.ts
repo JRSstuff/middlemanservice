@@ -29,9 +29,16 @@ export type CreateDealFormValues = z.infer<typeof createDealSchema>;
 
 export const deliveryProofSchema = z.object({
   proofType: z.enum(['tracking_number', 'photo', 'file', 'notes']),
-  trackingNumber: z.string().optional(),
-  carrier: z.string().optional(),
-  notes: z.string().optional(),
+  trackingNumber: z.string().trim().max(120).optional(),
+  carrier: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(2000).optional(),
+}).superRefine((delivery, context) => {
+  if (delivery.proofType === 'tracking_number' && (delivery.trackingNumber?.length ?? 0) < 3) {
+    context.addIssue({ code: 'custom', path: ['trackingNumber'], message: 'Enter a tracking number (at least 3 characters).' });
+  }
+  if (delivery.proofType === 'notes' && (delivery.notes?.length ?? 0) < 3) {
+    context.addIssue({ code: 'custom', path: ['notes'], message: 'Describe the completed delivery.' });
+  }
 });
 
 export type DeliveryProofFormValues = z.infer<typeof deliveryProofSchema>;

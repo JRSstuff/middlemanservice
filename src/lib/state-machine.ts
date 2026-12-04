@@ -1,4 +1,4 @@
-import type { DealStatus, UserRole } from '@/types/database';
+import type { DealStatus } from '@/types/database';
 
 export interface TransitionRule {
   from: DealStatus;
@@ -97,19 +97,19 @@ export const TRANSITIONS: TransitionRule[] = [
     from: 'DELIVERED',
     to: 'CONFIRMED',
     allowedRoles: ['buyer', 'staff', 'admin', 'system'],
-    description: 'Buyer confirms receipt and approves seller payout',
+    description: 'Buyer approves seller payout after confirming receipt',
   },
   {
     from: 'DELIVERED',
     to: 'PAYOUT_PENDING',
     allowedRoles: ['buyer', 'staff', 'admin', 'system'],
-    description: 'Buyer confirms receipt; payout queued for staff',
+    description: 'Payout is queued after receipt is recorded',
   },
   {
     from: 'DELIVERED',
     to: 'DISPUTED',
     allowedRoles: ['buyer', 'seller', 'staff', 'admin'],
-    description: 'Buyer contests delivery condition within inspection window',
+    description: 'Participant reports a delivery problem',
   },
 
   // CONFIRMED
@@ -237,14 +237,14 @@ export const STATUS_META: Record<
     isTerminal: false,
   },
   DELIVERED: {
-    label: 'Delivered',
-    description: 'Seller dispatched item/service. Buyer inspection window active.',
+    label: 'Shipment recorded',
+    description: 'Seller recorded shipment. Inspection starts when receipt is recorded.',
     badgeVariant: 'primary',
     isTerminal: false,
   },
   CONFIRMED: {
-    label: 'Receipt Confirmed',
-    description: 'Buyer confirmed receipt. Seller payout is queued for disbursement.',
+    label: 'Payout approved',
+    description: 'The buyer approved payout. Staff can process the disbursement.',
     badgeVariant: 'info',
     isTerminal: false,
   },
@@ -255,7 +255,7 @@ export const STATUS_META: Record<
     isTerminal: false,
   },
   RELEASED: {
-    label: 'Completed & Disbursed',
+    label: 'Payout disbursed',
     description: 'Funds sent to seller account. Transaction complete.',
     badgeVariant: 'info',
     isTerminal: true,

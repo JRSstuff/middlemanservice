@@ -36,7 +36,7 @@ export type DisputeStatus =
   | 'resolved_buyer'
   | 'resolved_seller';
 
-export interface Database {
+interface Schema {
   public: {
     Tables: {
       profiles: {
@@ -87,6 +87,8 @@ export interface Database {
           expires_at: string | null;
           delivered_at: string | null;
           confirmed_at: string | null;
+          received_at: string | null;
+          hardware_warranty_eligible: boolean;
           created_at: string;
           updated_at: string;
         };
@@ -106,6 +108,7 @@ export interface Database {
           expires_at?: string | null;
           delivered_at?: string | null;
           confirmed_at?: string | null;
+          hardware_warranty_eligible?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -127,6 +130,23 @@ export interface Database {
           confirmed_at?: string | null;
           updated_at?: string;
         };
+      };
+      inspection_claims: {
+        Row: {
+          id: string;
+          deal_id: string;
+          buyer_id: string;
+          kind: 'unboxing' | 'hardware';
+          description: string;
+          diagnostic: 'furmark' | 'crystaldiskinfo' | 'battery_report' | 'unavailable' | null;
+          evidence_path: string | null;
+          created_at: string;
+          resolved_at: string | null;
+          resolved_by: string | null;
+          resolution_notes: string | null;
+        };
+        Insert: never;
+        Update: never;
       };
       payments: {
         Row: {
@@ -405,6 +425,23 @@ export interface Database {
       };
     };
     Functions: {
+      inspection_server_time: { Args: Record<never, never>; Returns: string };
+      confirm_deal_receipt: {
+        Args: { p_deal_id: string; p_verified_at?: string; p_verification_note?: string };
+        Returns: string;
+      };
+      submit_inspection_claim: {
+        Args: { p_deal_id: string; p_kind: string; p_description: string; p_diagnostic?: string; p_evidence_path?: string };
+        Returns: string;
+      };
+      resolve_inspection_claim: {
+        Args: { p_claim_id: string; p_notes: string };
+        Returns: undefined;
+      };
+      record_seller_payout: {
+        Args: { p_deal_id: string; p_reference: string; p_proof_path?: string };
+        Returns: undefined;
+      };
       transition_deal: {
         Args: {
           p_deal_id: string;
@@ -418,3 +455,26 @@ export interface Database {
     };
   };
 }
+
+type Tables = Schema['public']['Tables'];
+type ProfileRelationship<Column extends 'buyer_id' | 'seller_id'> = {
+  foreignKeyName: `deals_${Column}_fkey`;
+  columns: [Column];
+  isOneToOne: false;
+  referencedRelation: 'profiles';
+  referencedColumns: ['id'];
+};
+
+export type Database = {
+  public: {
+    Tables: {
+      [Name in keyof Tables]: Tables[Name] & {
+        Relationships: Name extends 'deals'
+          ? [ProfileRelationship<'buyer_id'>, ProfileRelationship<'seller_id'>]
+          : [];
+      };
+    };
+    Views: Record<never, never>;
+    Functions: Schema['public']['Functions'];
+  };
+};

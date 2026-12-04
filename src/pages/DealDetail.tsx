@@ -13,9 +13,10 @@ import {
   showToast,
 } from '@/components/ui';
 import { DeliveryProofForm } from '@/components/deal/DeliveryProofForm';
+import { InspectionWindows } from '@/components/deal/InspectionWindows';
 import { ConfirmReceiptDialog } from '@/components/deal/ConfirmReceiptDialog';
 import { STATUS_META, canTransition } from '@/lib/state-machine';
-import { formatMoney, formatDate, truncateId } from '@/lib/format';
+import { formatMoney, formatDate, truncateId, getDealAmounts } from '@/lib/format';
 import {
   ShieldCheck,
   Package,
@@ -33,7 +34,7 @@ import { analyzeDealRisk } from '@/lib/ai-assistant';
 export const DealDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const { isOnline } = useOnlineStatus();
   const { data: deal, isLoading, error, refetch } = useDeal(id);
   const transitionMutation = useTransitionDeal(id || '');
@@ -74,10 +75,13 @@ export const DealDetail: React.FC = () => {
 
   const statusMeta = STATUS_META[deal.status];
 
-  // Determine user's role in this deal
-  const isBuyer = user?.id ? user.id === deal.buyer_id : true; // default to buyer in preview mode
-  const isSeller = user?.id ? user.id === deal.seller_id : false;
-  const currentRole: 'buyer' | 'seller' | 'admin' | 'system' = isSeller ? 'seller' : 'buyer';
+  const isBuyer = user?.id === deal.buyer_id;
+  const isSeller = user?.id === deal.seller_id;
+  const isStaff = profile?.role === 'staff' || profile?.role === 'admin';
+  const currentRole = isStaff ? 'staff' : isSeller ? 'seller' : 'buyer';
+  const proof = deal.deliveryProofs[0];
+  const hasOpenClaim = deal.claims.some((claim) => !claim.resolved_at);
+  const { buyerDeposit } = getDealAmounts(deal);
 
   const handleCancel = async () => {
     if (!window.confirm('Are you sure you want to cancel this deal? This action cannot be undone.')) {
@@ -268,7 +272,7 @@ export const DealDetail: React.FC = () => {
           )}
 
           {/* Delivery Proof Card (if delivered) */}
-          {(deal.status === 'DELIVERED' || deal.status === 'CONFIRMED') && (
+          {deal.delivered_at && (
             <Card padding="md" className="bg-white border-green border-2">
               <Card.Header>
                 <div className="flex items-center gap-2">
@@ -278,18 +282,18 @@ export const DealDetail: React.FC = () => {
               </Card.Header>
               <Card.Body className="space-y-2 text-sm">
                 <div className="flex justify-between py-1 border-b border-border/50 text-xs">
-                  <span className="text-ink-muted">Delivery Timestamp:</span>
+                  <span className="text-ink-muted">Shipment recorded:</span>
                   <span className="font-mono text-ink">{formatDate(deal.delivered_at)}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-border/50 text-xs">
                   <span className="text-ink-muted">Courier / Tracking:</span>
                   <span className="font-mono font-bold text-ink">
-                    {deal.deliveryProofs[0]?.tracking_number || 'Air21 Armored Express #AR-99321'}
+                    {[proof?.carrier, proof?.tracking_number].filter(Boolean).join(' / ') || 'No tracking provided'}
                   </span>
                 </div>
-                {deal.deliveryProofs[0]?.notes && (
+                {proof?.notes && (
                   <p className="text-xs text-ink-muted pt-1">
-                    Notes: {deal.deliveryProofs[0].notes}
+                    Notes: {proof.notes}
                   </p>
                 )}
               </Card.Body>
@@ -299,6 +303,7 @@ export const DealDetail: React.FC = () => {
 
         {/* Right Column: Transaction Controls & Roles */}
         <div className="space-y-4">
+          <InspectionWindows key={deal.id} deal={deal} isBuyer={isBuyer} isStaff={isStaff} />
           <Card padding="md" className="space-y-4">
             <h3 className="font-bold text-sm text-ink">Participant Actions</h3>
 
@@ -311,6 +316,9 @@ export const DealDetail: React.FC = () => {
               </p>
             </div>
 
+            {hasOpenClaim && !statusMeta.isTerminal && (
+              <p className="text-xs text-ink-muted">Seller payout is on hold while staff review the inspection claim.</p>
+            )}
             {/* Action Buttons based on status */}
             <div className="space-y-2">
               {/* CREATED: Buyer pays */}
@@ -323,7 +331,7 @@ export const DealDetail: React.FC = () => {
               )}
 
               {/* HELD: Seller marks delivered */}
-              {deal.status === 'HELD' && (
+              {deal.status === 'HELD' && isSeller && (
                 <Button
                   variant="primary"
                   fullWidth
@@ -331,12 +339,12 @@ export const DealDetail: React.FC = () => {
                   leftIcon={<Truck size={18} />}
                   onClick={() => setDeliveryDrawerOpen(true)}
                 >
-                  Mark as Delivered
+                  Record shipment
                 </Button>
               )}
 
               {/* DELIVERED: Buyer confirms */}
-              {deal.status === 'DELIVERED' && (
+              {deal.status === 'DELIVERED' && isBuyer && deal.received_at && (
                 <Button
                   variant="primary"
                   fullWidth
@@ -344,12 +352,12 @@ export const DealDetail: React.FC = () => {
                   leftIcon={<CheckCircle size={18} />}
                   onClick={() => setConfirmDialogOpen(true)}
                 >
-                  Confirm Receipt & Release
+                  Approve Seller Payout
                 </Button>
               )}
 
               {/* CREATED: Cancel */}
-              {deal.status === 'CREATED' && (
+              {(isBuyer || isSeller) && canTransition(deal.status, 'CANCELLED', currentRole) && deal.status === 'CREATED' && (
                 <Button
                   variant="ghost"
                   fullWidth
@@ -362,7 +370,7 @@ export const DealDetail: React.FC = () => {
               )}
 
               {/* Dispute Button */}
-              {['HELD', 'DELIVERED'].includes(deal.status) && (
+              {(isBuyer || isSeller) && ['HELD', 'DELIVERED'].includes(deal.status) && (
                 <Link to={`/deals/${deal.id}/dispute`} className="block">
                   <Button
                     variant="danger"
@@ -384,13 +392,13 @@ export const DealDetail: React.FC = () => {
               <span className="font-mono font-medium">{formatMoney(deal.price_amount, deal.price_currency)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-ink-muted">Service Fee (3%):</span>
+              <span className="text-ink-muted">Service fee:</span>
               <span className="font-mono font-medium">{formatMoney(deal.service_fee_amount, deal.price_currency)}</span>
             </div>
             <div className="flex justify-between pt-2 border-t border-border font-bold text-sm">
-              <span>Total Protected:</span>
+              <span>Buyer deposit:</span>
               <span className="font-mono text-ink">
-                {formatMoney(deal.price_amount + deal.service_fee_amount, deal.price_currency)}
+                {formatMoney(buyerDeposit, deal.price_currency)}
               </span>
             </div>
           </Card>
@@ -405,7 +413,7 @@ export const DealDetail: React.FC = () => {
         onSuccess={() => refetch()}
       />
 
-      {/* Confirm Receipt & Release Dialog */}
+      {/* Approve Seller Payout Dialog */}
       <ConfirmReceiptDialog
         deal={deal}
         open={confirmDialogOpen}

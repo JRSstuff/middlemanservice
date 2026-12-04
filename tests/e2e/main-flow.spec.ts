@@ -1,120 +1,81 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
-test.describe('SafeSwap Main Escrow Flow (Manual QR Ph)', () => {
-  test('Complete end-to-end escrow transaction flow', async ({ page }) => {
-    // -------------------------------------------------------------------------
-    // Step 1: Buyer creates a deal
-    // -------------------------------------------------------------------------
-    await page.goto('/deals/new');
-    await expect(page.locator('h2')).toContainText('New Escrow Transaction');
+const laptop = '/deals/11111111-1111-1111-1111-111111111111';
 
-    // Fill deal details
-    await page.fill('input[placeholder*="MacBook Pro"]', 'Sony A7 IV Mirrorless Camera');
-    await page.fill('input[type="email"]', 'seller@safeswap.dev');
-    await page.fill('input[type="number"]', '125000');
-    await page.fill(
-      'input[placeholder*="48-hour"]',
-      '48-hour mechanical shutter and sensor inspection window'
-    );
+async function usePersona(page: Page, name: RegExp) {
+  await page.goto('/auth');
+  await page.getByRole('button', { name }).click();
+  await expect(page.getByRole('heading', { name: 'Escrow Dashboard' })).toBeVisible();
+}
 
-    // Verify 3% upfront fee disclosure
-    await expect(page.locator('text=3% Regulated Fee')).toBeVisible();
+test('seller tracking reaches the buyer and receipt opens both claim windows', async ({ page }) => {
+  await page.goto(laptop);
+  await expect(page).toHaveURL(/\/auth$/);
+  await usePersona(page, /Seller Maria/);
+  await page.goto('/staff');
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto(laptop);
+  await expect(page.getByText('Awaiting receipt')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Record shipment' }).click();
+  await page.getByLabel('Carrier / Courier').fill('Demo Courier');
+  await page.getByLabel('Tracking / Waybill Number').fill('DEMO-31901');
+  await page.getByRole('button', { name: 'Submit Delivery Proof' }).click();
+  await expect(page.getByText('Demo Courier / DEMO-31901')).toBeVisible();
+  await expect(page.getByText('Awaiting receipt')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Confirm Receipt', exact: true })).toHaveCount(0);
 
-    // Submit deal
-    await page.click('button:has-text("Create Escrow Deal")');
+  await usePersona(page, /Buyer Alex/);
+  await page.goto(laptop);
+  await expect(page.getByText('Demo Courier / DEMO-31901')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Record shipment' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Approve Seller Payout' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Confirm Receipt', exact: true }).click();
+  await expect(page.getByText('24-hour unboxing', { exact: true })).toBeVisible();
+  await expect(page.getByText('7-day hardware warranty', { exact: true })).toBeVisible();
+  await expect(page.locator('time[datetime]')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Approve Seller Payout' }).click();
+  await expect(page.getByRole('dialog').getByText('₱180,250.00')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('₱175,000.00')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Approve payout', exact: true }).click();
+  await page.getByRole('button', { name: 'Report unboxing issue' }).click();
+  await page.getByLabel('Describe the problem').fill('There is a crack in the shipped laptop lid.');
+  await page.getByRole('button', { name: 'Submit claim' }).click();
+  await expect(page.getByText('Claim submitted', { exact: true }).first()).toBeVisible();
 
-    // Should redirect to the newly created deal page
-    await expect(page).toHaveURL(/\/deals\/.+/);
-    await expect(page.locator('h1')).toContainText('Sony A7 IV Mirrorless Camera');
+  await usePersona(page, /Staff Escrow Specialist/);
+  await page.goto('/staff');
+  await page.getByRole('button', { name: /Payouts Due/ }).click();
+  await expect(page.getByText('Inspection claim open')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Process Payout' })).toHaveCount(0);
+  await page.getByRole('button', { name: /Inspection Claims/ }).click();
+  await page.getByRole('button', { name: 'Record resolution' }).click();
+  await page.getByLabel('Resolution', { exact: true }).fill('Buyer and seller agreed on a replacement lid.');
+  await page.getByRole('button', { name: 'Save resolution' }).click();
+  await page.getByRole('button', { name: /Payouts Due/ }).click();
+  await page.getByRole('button', { name: 'Process Payout' }).click();
+  await page.getByRole('button', { name: 'Reveal', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm Payout Disbursed' }).click();
+  await expect(page.getByText('Payout Disbursed', { exact: true })).toBeVisible();
 
-    // Navigate to payment screen
-    await page.click('text=Deposit Escrow Funds');
-    await expect(page).toHaveURL(/\/deals\/.+\/pay/);
+  await usePersona(page, /Buyer Alex/);
+  await page.goto(laptop);
+  await page.getByRole('button', { name: 'Report hardware fault' }).click();
+  await page.getByLabel('Relevant diagnostic').selectOption('battery_report');
+  await page.getByLabel('Describe the problem').fill('The Windows Battery Report shows a failing battery.');
+  await page.getByRole('button', { name: 'Submit claim' }).click();
+  await expect(page.getByText('Claim submitted', { exact: true }).first()).toBeVisible();
+});
 
-    // Verify QR Ph details
-    await expect(page.locator('text=Scan via Philippine QR Ph')).toBeVisible();
-    await expect(page.locator('img[alt="QR Ph Payment Code"]')).toBeVisible();
-    await expect(page.locator('text=Unique Deal Reference Code')).toBeVisible();
-    await expect(page.locator('text=Exact Amount to Pay')).toBeVisible();
-
-    // -------------------------------------------------------------------------
-    // Step 2: Buyer uploads proof and submits
-    // -------------------------------------------------------------------------
-    const bankRefNumber = `GCASH-${Date.now().toString().slice(-6)}`;
-    await page.fill('input[placeholder*="10293848123"]', bankRefNumber);
-    await page.click('button:has-text("Submit Payment for Staff Verification")');
-
-    // Status shows "Awaiting Staff Verification"
-    await expect(page.locator('text=Payment Submitted — Awaiting Verification')).toBeVisible();
-    await expect(page.locator('text=Awaiting Staff Verification')).toBeVisible();
-
-    // -------------------------------------------------------------------------
-    // Step 3: Staff open the queue, see the proof, and click Verify
-    // -------------------------------------------------------------------------
-    await page.goto('/staff');
-    await expect(page.locator('h1')).toContainText('Staff Verification Console');
-
-    // Should see deal in "Verify Deposits" queue
-    await page.click('button:has-text("Verify Deposits")');
-    await expect(page.locator('text=Sony A7 IV Mirrorless Camera')).toBeVisible();
-
-    // Open verification dialog
-    await page.click('button:has-text("Verify Receipt")');
-    await expect(page.locator('text=Verify Buyer QR Ph Deposit')).toBeVisible();
-    await expect(page.locator('text=Fraud Check Passed')).toBeVisible();
-
-    // Click Confirm & Hold Funds
-    await page.click('button:has-text("Confirm & Hold Funds")');
-
-    // Deal should move to HELD
-    await expect(page.locator('text=Funds Locked')).toBeVisible();
-
-    // Go to Deal Detail and verify "Payment Protected"
-    await page.goto('/deals/11111111-1111-1111-1111-111111111111');
-    await expect(page.locator('text=Funds Protected in Regulated Escrow')).toBeVisible();
-
-    // -------------------------------------------------------------------------
-    // Step 4: Seller marks the item as delivered
-    // -------------------------------------------------------------------------
-    await page.click('button:has-text("Mark as Delivered")');
-    await expect(page.locator('text=Mark Item / Service Delivered')).toBeVisible();
-
-    await page.fill('input[placeholder*="LBC Express"]', 'Air21 Armored Vault');
-    await page.fill('input[placeholder*="LBC-9923812"]', '#AR-8839120');
-    await page.click('button:has-text("Submit Delivery Proof")');
-
-    // -------------------------------------------------------------------------
-    // Step 5: Buyer confirms receipt
-    // -------------------------------------------------------------------------
-    await page.goto('/deals/22222222-2222-2222-2222-222222222222'); // DELIVERED deal
-    await expect(page.locator('button:has-text("Confirm Receipt & Release")')).toBeVisible();
-
-    await page.click('button:has-text("Confirm Receipt & Release")');
-    await expect(page.locator('text=Net Seller Disbursement')).toBeVisible();
-    await page.click('button:has-text("Yes, Release Funds")');
-
-    // -------------------------------------------------------------------------
-    // Step 6: Staff record payout
-    // -------------------------------------------------------------------------
-    await page.goto('/staff');
-    await page.click('button:has-text("Payouts Due")');
-    await expect(page.locator('button:has-text("Process Payout")')).toBeVisible();
-
-    await page.click('button:has-text("Process Payout")');
-    await expect(page.locator('text=Disburse Seller Payout')).toBeVisible();
-    await expect(page.locator('text=Four-Eyes Rule Active')).toBeVisible();
-
-    // Reveal seller account
-    await page.click('button:has-text("Reveal")');
-    await expect(page.locator('text=0918-999-4321')).toBeVisible();
-
-    // Confirm payout
-    await page.click('button:has-text("Confirm Payout Disbursed")');
-    await expect(page.locator('text=Payout Disbursed')).toBeVisible();
-  });
-
-  test('Payment rejection flow allows buyer resubmission', async ({ page }) => {
-    await page.goto('/deals/11111111-1111-1111-1111-111111111111/pay');
-    await expect(page.locator('text=Payment Protected')).toBeVisible();
-  });
+test('the quote and payment instructions use the same fee on a new deal', async ({ page }) => {
+  await usePersona(page, /Buyer Alex/);
+  await expect(page.getByRole('link', { name: 'Staff Console' })).toHaveCount(0);
+  await page.goto('/deals/new');
+  await page.getByLabel('Item or Service Title').fill('Browser demo laptop');
+  await page.getByLabel('Counterparty Email').fill('seller@safeswap.dev');
+  await page.getByLabel('Agreed Price').fill('50000');
+  await page.getByLabel('Terms of Acceptance').fill('Verify the serial number and battery health.');
+  await expect(page.getByText('₱51,500.00')).toBeVisible();
+  await page.getByRole('button', { name: 'Create Escrow Deal' }).click();
+  await page.getByRole('button', { name: 'Deposit Escrow Funds' }).click();
+  await expect(page.getByText('₱51,500.00', { exact: true }).first()).toBeVisible();
 });

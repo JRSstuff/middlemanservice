@@ -13,7 +13,7 @@ import {
 } from '@phosphor-icons/react';
 
 export const Header: React.FC = () => {
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, signOut, isDemoMode } = useAuth();
   const { isOnline, pendingQueueCount } = useOnlineStatus();
   const navigate = useNavigate();
 
@@ -46,11 +46,13 @@ export const Header: React.FC = () => {
         {/* Right Actions */}
         <div className="flex items-center gap-2">
           {/* Quick links */}
-          <Link to="/staff" className="focus-ring rounded-md">
+          {(profile?.role === 'staff' || profile?.role === 'admin') && <Link to="/staff" className="focus-ring rounded-md">
             <Button size="sm" variant="secondary" className="text-xs">
               Staff Console
             </Button>
-          </Link>
+          </Link>}
+
+          {isDemoMode && user && <Link to="/auth" className="text-xs">Switch demo role</Link>}
 
           <Link to="/gallery" className="hidden sm:inline-block">
             <Button size="sm" variant="ghost">
