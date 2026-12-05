@@ -1,0 +1,88 @@
+﻿diff --git a/src/pages/DealDetail.tsx b/src/pages/DealDetail.tsx
+index 8476532..e226c75 100644
+--- a/src/pages/DealDetail.tsx
++++ b/src/pages/DealDetail.tsx
+@@ -14,6 +14,8 @@ import {
+ } from '@/components/ui';
+ import { DeliveryProofForm } from '@/components/deal/DeliveryProofForm';
+ import { ConfirmReceiptDialog } from '@/components/deal/ConfirmReceiptDialog';
++import { ReportIssueDialog } from '@/components/dispute/ReportIssueDialog';
++import { DisputePanel } from '@/components/dispute/DisputePanel';
+ import { STATUS_META, canTransition } from '@/lib/state-machine';
+ import { formatMoney, formatDate, truncateId } from '@/lib/format';
+ import {
+@@ -40,6 +42,7 @@ export const DealDetail: React.FC = () => {
+ 
+   const [deliveryDrawerOpen, setDeliveryDrawerOpen] = useState(false);
+   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
++  const [reportIssueOpen, setReportIssueOpen] = useState(false);
+ 
+   // AI-Assisted Deal Risk & Safety Screening
+   const riskAssessment = React.useMemo(() => {
+@@ -77,7 +80,9 @@ export const DealDetail: React.FC = () => {
+   // Determine user's role in this deal
+   const isBuyer = user?.id ? user.id === deal.buyer_id : true; // default to buyer in preview mode
+   const isSeller = user?.id ? user.id === deal.seller_id : false;
+-  const currentRole: 'buyer' | 'seller' | 'admin' | 'system' = isSeller ? 'seller' : 'buyer';
++  const isStaff = !isBuyer && !isSeller;
++  const currentRole: 'buyer' | 'seller' | 'admin' | 'system' = isSeller ? 'seller' : isStaff ? 'admin' : 'buyer';
++  const negotiationRole: 'buyer' | 'seller' | null = isSeller ? 'seller' : isBuyer ? 'buyer' : null;
+ 
+   const handleCancel = async () => {
+     if (!window.confirm('Are you sure you want to cancel this deal? This action cannot be undone.')) {
+@@ -149,6 +154,11 @@ export const DealDetail: React.FC = () => {
+       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+         {/* Left Column: Timeline & Details */}
+         <div className="md:col-span-2 space-y-6">
++          {/* Week 2: buyer/seller negotiation before staff review */}
++          {deal.status === 'DISPUTED' && (
++            <DisputePanel deal={deal} role={negotiationRole} />
++          )}
++
+           {/* Status Timeline */}
+           <Card padding="md">
+             <Card.Header>
+@@ -361,8 +371,8 @@ export const DealDetail: React.FC = () => {
+                 </Button>
+               )}
+ 
+-              {/* Dispute Button */}
+-              {['HELD', 'DELIVERED'].includes(deal.status) && (
++              {/* Before delivery: straight to staff review (existing flow) */}
++              {deal.status === 'HELD' && (
+                 <Link to={`/deals/${deal.id}/dispute`} className="block">
+                   <Button
+                     variant="danger"
+@@ -373,6 +383,18 @@ export const DealDetail: React.FC = () => {
+                   </Button>
+                 </Link>
+               )}
++
++              {/* After delivery: buyer reports an issue and offers a discount (Week 2) */}
++              {deal.status === 'DELIVERED' && isBuyer && (
++                <Button
++                  variant="danger"
++                  fullWidth
++                  leftIcon={<WarningCircle size={18} />}
++                  onClick={() => setReportIssueOpen(true)}
++                >
++                  Report an Issue
++                </Button>
++              )}
+             </div>
+           </Card>
+ 
+@@ -412,6 +434,13 @@ export const DealDetail: React.FC = () => {
+         onOpenChange={setConfirmDialogOpen}
+         onSuccess={() => refetch()}
+       />
++
++      {/* Report an Issue + discount offer (Week 2) */}
++      <ReportIssueDialog
++        deal={deal}
++        open={reportIssueOpen}
++        onOpenChange={setReportIssueOpen}
++      />
+     </div>
+   );
+ };
