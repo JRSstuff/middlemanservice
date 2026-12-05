@@ -3,8 +3,9 @@
 // The component talks to an injected `FourEyesApi`, so it can be tested and demoed without Supabase.
 // Use `createSupabaseFourEyesApi` (supabaseFourEyesApi.ts) to connect it to the real database.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { CaseRow, Outcome, Settings } from './fourEyes';
 import {
-  CaseRow, Outcome, Settings, STAGE_LABEL, OUTCOME_LABEL, allowedOutcomes, bpsToPercent,
+  STAGE_LABEL, OUTCOME_LABEL, allowedOutcomes, bpsToPercent,
   canApprove, canPropose, caseStage, discountPreviewCentavos, formatPhp, validateProposal,
 } from './fourEyes';
 
