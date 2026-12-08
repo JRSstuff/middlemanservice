@@ -8,7 +8,6 @@ interface DiscountSliderProps {
   max: number;
 }
 
-/** Percent slider limited to the allowed discount range. */
 export const DiscountSlider: React.FC<DiscountSliderProps> = ({ label, value, onChange, min, max }) => {
   const id = useId();
   const fixed = min === max;

@@ -21,7 +21,6 @@ import { ConfirmActionDialog } from './ConfirmActionDialog';
 
 interface DisputePanelProps {
   deal: { id: string; price_amount: number; price_currency: string };
-  /** The signed-in user's side in this deal, or null for staff/read-only observers. */
   role: NegotiationParty | null;
 }
 
@@ -42,11 +41,6 @@ const ESCALATION_TEXT: Record<EscalationReason, string> = {
   response_timeout: 'Nobody answered within 24 hours, so the case moved to staff.',
 };
 
-/**
- * Negotiation screen: shows the offers so far and lets the side whose turn it
- * is accept, counter (seller only, once) or send the case to staff.
- * Port of the Week 2 DisputePanel.
- */
 export const DisputePanel: React.FC<DisputePanelProps> = ({ deal, role }) => {
   const { negotiation: n, accept, counter, escalate } = useDisputeNegotiation(deal.id);
   const [confirm, setConfirm] = useState<'accept' | 'staff' | null>(null);
@@ -127,7 +121,6 @@ export const DisputePanel: React.FC<DisputePanelProps> = ({ deal, role }) => {
         ))}
       </ol>
 
-      {/* Waiting / deadline */}
       {turn && n.respondBy && (
         <p className="flex items-center gap-2 text-xs text-ink-muted">
           <Clock size={16} />
@@ -137,7 +130,6 @@ export const DisputePanel: React.FC<DisputePanelProps> = ({ deal, role }) => {
         </p>
       )}
 
-      {/* My turn */}
       {myTurn && !expired && offer && (
         <div className="space-y-3">
           <PriceBreakdown priceMinor={price} currency={cur} pct={offer.discountPct} />
@@ -198,14 +190,12 @@ export const DisputePanel: React.FC<DisputePanelProps> = ({ deal, role }) => {
         </div>
       )}
 
-      {/* Not my turn */}
       {turn && !myTurn && !expired && (
         <p className="rounded-md bg-cream p-3 text-xs text-ink-muted">
           Waiting for the {turn}. You will see their answer here.
         </p>
       )}
 
-      {/* Result */}
       {n.status === 'agreed' && n.agreedPct !== null && (
         <div className="space-y-2">
           <p className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -224,7 +214,6 @@ export const DisputePanel: React.FC<DisputePanelProps> = ({ deal, role }) => {
         </p>
       )}
 
-      {/* Either side can always go to staff while the case is open */}
       {role !== null && turn && !expired && (
         <Button variant="ghost" size="sm" onClick={() => setConfirm('staff')}>
           Send to staff instead

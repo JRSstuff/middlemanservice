@@ -5,14 +5,9 @@ import { discountAmount } from '@/lib/dispute-rules';
 interface PriceBreakdownProps {
   priceMinor: number;
   currency: string;
-  /** Discount in whole percent. */
   pct: number;
 }
 
-/**
- * Shows what a discount means in pesos. Replaces the old SplitBar: now the
- * buyer keeps the item and gets part of the price back.
- */
 export const PriceBreakdown: React.FC<PriceBreakdownProps> = ({ priceMinor, currency, pct }) => {
   const discount = discountAmount(priceMinor, pct);
   const buyerPays = priceMinor - discount;

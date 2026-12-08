@@ -16,10 +16,6 @@ import type {
   NegotiationParty,
 } from '@/types/dispute-negotiation';
 
-/**
- * Everything the screens need for the negotiation on one deal.
- * Mirrors useDeal.ts: TanStack Query for reads, mutations for writes.
- */
 export function useDisputeNegotiation(dealId?: string) {
   const queryClient = useQueryClient();
   const transition = useTransitionDeal(dealId ?? '');
@@ -30,7 +26,7 @@ export function useDisputeNegotiation(dealId?: string) {
     queryFn: () => fetchNegotiation(dealId as string),
     enabled: Boolean(dealId),
     staleTime: 15_000,
-    refetchInterval: 30_000, // pick up the other side's reply
+    refetchInterval: 30_000,
   });
 
   const refresh = (n?: DisputeNegotiation) => {
@@ -40,7 +36,6 @@ export function useDisputeNegotiation(dealId?: string) {
     queryClient.invalidateQueries({ queryKey: ['deals'] });
   };
 
-  /** Buyer reports an issue. Opens the case, then freezes the deal. */
   const open = useMutation({
     mutationFn: async (input: {
       userId: string;
@@ -79,8 +74,6 @@ export function useDisputeNegotiation(dealId?: string) {
     onSuccess: refresh,
   });
 
-  // When nobody answers in time, the case moves to staff by itself.
-  // (A scheduled job on the server should also do this. See the SQL proposal.)
   const autoEscalated = useRef<string | null>(null);
   const negotiation = query.data ?? null;
   useEffect(() => {
@@ -100,7 +93,6 @@ export function useDisputeNegotiation(dealId?: string) {
     }
 
     const delayMs = Date.parse(negotiation.respondBy) - Date.now();
-    // Cap setTimeout to 24h + buffer to avoid 32-bit timer overflow
     if (delayMs > 0 && delayMs <= 2_147_483_647) {
       const timer = window.setTimeout(triggerEscalation, delayMs);
       return () => window.clearTimeout(timer);

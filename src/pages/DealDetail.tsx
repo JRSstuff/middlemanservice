@@ -154,7 +154,6 @@ export const DealDetail: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Left Column: Timeline & Details */}
         <div className="md:col-span-2 space-y-6">
-          {/* Week 2: buyer/seller negotiation before staff review */}
           {deal.status === 'DISPUTED' && (
             <DisputePanel deal={deal} role={negotiationRole} />
           )}
@@ -371,7 +370,6 @@ export const DealDetail: React.FC = () => {
                 </Button>
               )}
 
-              {/* Before delivery: straight to staff review (existing flow) */}
               {deal.status === 'HELD' && (
                 <Link to={`/deals/${deal.id}/dispute`} className="block">
                   <Button
@@ -384,7 +382,6 @@ export const DealDetail: React.FC = () => {
                 </Link>
               )}
 
-              {/* After delivery: buyer reports an issue and offers a discount (Week 2) */}
               {deal.status === 'DELIVERED' && isBuyer && (
                 <Button
                   variant="danger"
@@ -435,7 +432,6 @@ export const DealDetail: React.FC = () => {
         onSuccess={() => refetch()}
       />
 
-      {/* Report an Issue + discount offer (Week 2) */}
       <ReportIssueDialog
         deal={deal}
         open={reportIssueOpen}

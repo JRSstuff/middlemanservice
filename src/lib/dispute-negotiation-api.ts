@@ -1,15 +1,3 @@
-/**
- * DATA LAYER FOR DISPUTE NEGOTIATION: the one place Lanz plugs the database in.
- *
- * Right now it keeps everything in memory (resets on page refresh) so the
- * screens can be built, shown and tested without a backend. The five exported
- * functions are the only thing the UI calls. To connect Supabase, replace the
- * function bodies and keep their inputs and outputs the same.
- *
- * The rules (15-20% cap, one offer + one counter, 24h window) are checked here
- * with dispute-rules.ts. The database should enforce the same limits.
- */
-
 import {
   DISCOUNT_MAX_PCT,
   DISCOUNT_MIN_PCT,
@@ -29,14 +17,13 @@ import type {
   NegotiationParty,
 } from '@/types/dispute-negotiation';
 
-const store = new Map<string, DisputeNegotiation>(); // keyed by dealId
+const store = new Map<string, DisputeNegotiation>();
 
 const newId = () =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `neg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-/** The negotiation for a deal, or null if nobody has reported an issue. */
 export async function fetchNegotiation(dealId: string): Promise<DisputeNegotiation | null> {
   return store.get(dealId) ?? null;
 }
@@ -50,7 +37,6 @@ export interface OpenInput {
   deal?: { status: string; delivered_at: string | null };
 }
 
-/** Buyer reports an issue and makes the first offer. */
 export async function openNegotiation(input: OpenInput): Promise<DisputeNegotiation> {
   if (input.deal) {
     const check = canReportIssue(input.deal);
@@ -104,7 +90,6 @@ function assertTurn(n: DisputeNegotiation, role: NegotiationParty) {
   if (isExpired(n)) throw new Error('The 24-hour response window has ended. This case goes to staff.');
 }
 
-/** The side whose turn it is accepts the latest offer. */
 export async function acceptOffer(n: DisputeNegotiation, role: NegotiationParty) {
   assertTurn(n, role);
   const offer = lastOffer(n);
@@ -112,7 +97,6 @@ export async function acceptOffer(n: DisputeNegotiation, role: NegotiationParty)
   return save(n, { status: 'agreed', agreedPct: offer.discountPct, respondBy: null });
 }
 
-/** Seller's one counter offer. Must be lower than the buyer's offer. */
 export async function counterOffer(n: DisputeNegotiation, discountPct: number, note: string) {
   assertTurn(n, 'seller');
   if (n.offers.length >= 2) throw new Error('Only one counter offer is allowed.');
@@ -129,7 +113,6 @@ export async function counterOffer(n: DisputeNegotiation, discountPct: number, n
   );
 }
 
-/** Sends the case to SafeSwap staff. Either side can do this at any time. */
 export async function escalateNegotiation(n: DisputeNegotiation, reason: EscalationReason) {
   if (n.status === 'agreed' || n.status === 'escalated') return n;
   return save(n, { status: 'escalated', escalationReason: reason, respondBy: null });

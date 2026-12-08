@@ -32,7 +32,6 @@ describe('discount limits', () => {
   });
 
   it('works in centavos and never loses a centavo', () => {
-    // PHP 12,500.00 = 1,250,000 centavos
     expect(discountAmount(1_250_000, 15)).toBe(187_500);
     expect(priceAfterDiscount(1_250_000, 15)).toBe(1_062_500);
     expect(discountAmount(10_001, 15) + priceAfterDiscount(10_001, 15)).toBe(10_001);
@@ -130,21 +129,18 @@ describe('negotiation api rules', () => {
     expect(opened.status).toBe('awaiting_seller');
     expect(opened.offers).toHaveLength(1);
 
-    // Seller cannot counter equal to or higher than buyer offer
     await expect(counterOffer(opened, 20, 'Same')).rejects.toThrow(/15% and 19%/i);
 
     const countered = await counterOffer(opened, 16, 'Can do 16% off');
     expect(countered.status).toBe('awaiting_buyer');
     expect(countered.offers).toHaveLength(2);
 
-    // Seller cannot counter twice
     await expect(counterOffer(countered, 15, 'Second try')).rejects.toThrow(/not your turn/i);
 
     const agreed = await acceptOffer(countered, 'buyer');
     expect(agreed.status).toBe('agreed');
     expect(agreed.agreedPct).toBe(16);
 
-    // Escalate returns unchanged when already agreed
     const afterAgree = await escalateNegotiation(agreed, 'buyer_requested');
     expect(afterAgree.status).toBe('agreed');
   });

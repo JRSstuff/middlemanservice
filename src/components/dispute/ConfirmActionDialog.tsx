@@ -12,7 +12,6 @@ interface ConfirmActionDialogProps {
   onConfirm: () => void;
 }
 
-/** Small "are you sure?" modal for actions that cannot be undone. */
 export const ConfirmActionDialog: React.FC<ConfirmActionDialogProps> = ({
   open,
   onOpenChange,

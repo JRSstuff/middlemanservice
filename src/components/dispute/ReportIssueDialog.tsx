@@ -28,10 +28,6 @@ interface ReportIssueDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/**
- * Buyer reports an issue and offers a discount.
- * Port of the Week 2 "Report an issue" screen.
- */
 export const ReportIssueDialog: React.FC<ReportIssueDialogProps> = ({ deal, open, onOpenChange }) => {
   const { user } = useAuth();
   const { open: openCase } = useDisputeNegotiation(deal.id);
@@ -54,7 +50,7 @@ export const ReportIssueDialog: React.FC<ReportIssueDialogProps> = ({ deal, open
     setError('');
     try {
       await openCase.mutateAsync({
-        userId: user?.id ?? '00000000-0000-0000-0000-000000000001', // preview mode, same as DealDetail
+        userId: user?.id ?? '00000000-0000-0000-0000-000000000001',
         issueType,
         description,
         discountPct: pct,
