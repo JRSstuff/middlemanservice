@@ -191,10 +191,16 @@ stateDiagram-v2
 
 ### Key Security & Financial Rules
 1. **System Never Holds Money Directly**: The app stores status, references, and audit events. Money is transferred manually through Philippine banking/e-wallet channels (QR Ph / InstaPay).
-2. **Minor Units (Integers)**: All money amounts are stored as integers in centavos (`17500000` = `₱175,000.00`). No floating-point math is used.
+2. **Minor Units (Integers)**: All money amounts are stored as integers in centavos (`17500000` = `₱175,000.00`). Percentage fees and discounts are rounded to whole centavos.
 3. **Four-Eyes Rule**: For seller disbursements, the system prevents the same staff member who verified the incoming deposit from also authorizing the outbound payout.
 4. **Anti-Fraud Duplicate Prevention**: Bank/InstaPay reference numbers have a unique database constraint (`UNIQUE (direction, reference_number)`) so receipts can never be reused across deals.
 5. **Client Cannot Modify Status or Money**: All status changes go through the Postgres `transition_deal` `SECURITY DEFINER` function or Edge Functions.
+
+### Return & Fee Methodology
+
+- Service fees and percentage discounts take a fractional rate (`0.03` means 3%) and round the result to the nearest centavo.
+- Refund splits accept the buyer's amount in centavos; the seller receives the exact remainder, so both shares always sum to the refund total. Shares must be non-negative whole centavos, and the buyer share cannot exceed the total.
+- The seller pays return shipping for an undisclosed defect; otherwise, the buyer pays.
 
 ---
 

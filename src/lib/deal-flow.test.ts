@@ -4,6 +4,9 @@ import {
   toMinorUnits,
   toMajorUnits,
   calculateServiceFee,
+  calculatePercentageDiscount,
+  calculateRefundSplit,
+  determineReturnShippingPayer,
   truncateId,
 } from './format';
 import {
@@ -36,6 +39,29 @@ describe('SafeSwap Money & Formatting Utilities', () => {
     expect(calculateServiceFee(17500000, 0.03)).toBe(525000);
     // ₱50,000.00 (5000000 centavos) * 3% = ₱1,500.00 (150000 centavos)
     expect(calculateServiceFee(5000000, 0.03)).toBe(150000);
+    expect(calculateServiceFee(50, 0.01)).toBe(1);
+  });
+
+  it('calculates percentage discounts as whole centavos', () => {
+    expect(calculatePercentageDiscount(10000, 0.15)).toBe(1500);
+    expect(calculatePercentageDiscount(50, 0.01)).toBe(1);
+  });
+
+  it('splits refunds into whole-centavo buyer and seller shares', () => {
+    const split = calculateRefundSplit(10001, 2500);
+    expect(split).toEqual({ buyer: 2500, seller: 7501 });
+    expect(split.buyer + split.seller).toBe(10001);
+  });
+
+  it('rejects refund splits with invalid whole-centavo allocations', () => {
+    expect(() => calculateRefundSplit(100, 101)).toThrow(RangeError);
+    expect(() => calculateRefundSplit(100, -1)).toThrow(RangeError);
+    expect(() => calculateRefundSplit(100.5, 50)).toThrow(RangeError);
+  });
+
+  it('assigns return shipping to the seller only for undisclosed defects', () => {
+    expect(determineReturnShippingPayer(true)).toBe('seller');
+    expect(determineReturnShippingPayer(false)).toBe('buyer');
   });
 
   it('truncates UUID for UI display', () => {
