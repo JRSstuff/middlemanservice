@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAFU Four-Eyes staff review (demo with mock data)</title>
+<style>
+:root{--bg:#ffffff;--fg:#1a1a1a;--muted:#555;--card:#f3f5f7;--line:#c9d1d9;--accent:#0b5cad;--bad:#8a1c1c;--good:#1b5e20}
+@media (prefers-color-scheme:dark){:root{--bg:#14181d;--fg:#eef1f4;--muted:#b3bcc6;--card:#1f262e;--line:#3a4552;--accent:#6fb1ff;--bad:#ff9d9d;--good:#8fe39a}}
+body{font-family:Arial,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:16px}
+h1{font-size:20px;margin:0 0 4px}.sub{color:var(--muted);margin:0 0 12px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:minmax(240px,320px) 1fr;gap:16px}@media(max-width:700px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px;cursor:pointer;width:100%;text-align:left;color:var(--fg);font:inherit}
+.card[aria-pressed=true]{outline:2px solid var(--accent)}small{color:var(--muted)}
+button,select,input{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button:disabled{opacity:.5}.msg{padding:8px;border-radius:6px;border:1px solid var(--line);margin:8px 0}.err{color:var(--bad)}.ok{color:var(--good)}
+.vid{background:#000;color:#fff;width:100%;max-width:360px;height:120px;display:flex;align-items:center;justify-content:center;border-radius:6px;text-align:center;padding:6px;box-sizing:border-box}
+</style></head><body>
+<h1>SAFU Four-Eyes staff review</h1>
+<p class="sub">Demo with mock data. The real rules are enforced by the database (propose_review and approve_review).</p>
+<div class="bar"><label>Signed in as <select id="who"><option value="staff-A">Staff A</option><option value="staff-B">Staff B</option></select></label></div>
+<div class="grid"><section aria-label="SAFU case queue"><h2>SAFU case queue</h2><div id="queue"></div></section>
+<section aria-label="Case details" id="detail"><p>Select a case to review the evidence.</p></section></div>
+<script>
+// SAFU Four-Eyes staff review: pure logic (no React, no network). Owner: Lanz Sarip, tracker task #32.
+// Mirrors the database rules in 20261121000100_safu_core_schema.sql. The DATABASE is the authority:
+// this file only decides what the screen shows and what it lets the user click.
+function caseStage(row) {
+    if (row.review_id === null)
+        return 'needs_proposal';
+    if (row.approval_decision === null)
+        return 'awaiting_second_staff';
+    if (row.approval_decision === 'rejected')
+        return 'rejected_needs_new';
+    return 'approved_waiting_apply';
+}
+const STAGE_LABEL = {
+    needs_proposal: 'Needs a proposal',
+    rejected_needs_new: 'Rejected: needs a new proposal',
+    awaiting_second_staff: 'Waiting for second staff member',
+    approved_waiting_apply: 'Approved: waiting to be applied',
+};
+function allowedOutcomes(status) {
+    return status === 'STAFF_ARBITRATION'
+        ? ['discount', 'reject_claim', 'return_ordered']
+        : ['full_refund', 'restocking_settlement'];
+}
+const OUTCOME_LABEL = {
+    discount: 'Approve a discount',
+    reject_claim: 'Reject the claim (release to seller)',
+    return_ordered: 'Order a return (major undisclosed hardware defect)',
+    full_refund: 'Full refund (defect confirmed on returned unit)',
+    restocking_settlement: 'Settle with 5% restocking fee (unit works)',
+};
+/** Four-Eyes: the approver must be a different staff member than the one who prepared the case. */
+function canApprove(row, staffId) {
+    if (caseStage(row) !== 'awaiting_second_staff')
+        return { ok: false, reason: 'There is no open proposal to approve.' };
+    if (row.proposed_by === staffId)
+        return { ok: false, reason: 'Four-Eyes: you prepared this case, so a different staff member must approve it.' };
+    return { ok: true };
+}
+function canPropose(row) {
+    const stage = caseStage(row);
+    if (stage === 'awaiting_second_staff')
+        return { ok: false, reason: 'This case already has an open proposal.' };
+    if (stage === 'approved_waiting_apply')
+        return { ok: false, reason: 'An approved outcome is waiting to be applied.' };
+    return { ok: true };
+}
+/** Same checks as propose_review (SF003). Returns an error message or null. */
+function validateProposal(outcome, discountBps, minorCosmetic, s) {
+    if (outcome !== 'discount') {
+        return discountBps !== null || minorCosmetic ? 'Only a discount outcome can carry a discount or the minor flag.' : null;
+    }
+    if (discountBps === null || !Number.isInteger(discountBps) || discountBps < 1)
+        return 'Enter a discount of at least 0.01%.';
+    if (discountBps > s.discount_cap_bps)
+        return `The discount cannot be above the cap of ${bpsToPercent(s.discount_cap_bps)}.`;
+    if (minorCosmetic && discountBps > s.minor_credit_cap_bps) {
+        return `A minor or cosmetic issue earns a small credit only (max ${bpsToPercent(s.minor_credit_cap_bps)}).`;
+    }
+    return null;
+}
+/** 1000 -> "10%", 1050 -> "10.5%", 1525 -> "15.25%". Integer math only. */
+function bpsToPercent(bps) {
+    const whole = Math.trunc(bps / 100);
+    const frac = bps % 100;
+    if (frac === 0)
+        return `${whole}%`;
+    const f = String(frac).padStart(2, '0').replace(/0$/, '');
+    return `${whole}.${f}%`;
+}
+/** 450000 -> "PHP 4,500.00". Money is integer centavos. */
+function formatPhp(centavos) {
+    const pesos = Math.trunc(centavos / 100);
+    const cents = String(centavos % 100).padStart(2, '0');
+    return `PHP ${pesos.toLocaleString('en-US')}.${cents}`;
+}
+/** Preview of the buyer's discount in centavos (rounded down). The real split comes from the escrow module. */
+function discountPreviewCentavos(amountCentavos, bps) {
+    return Number((BigInt(amountCentavos) * BigInt(bps)) / 10000n);
+}
+
+const settings={discount_cap_bps:1500,minor_credit_cap_bps:500};
+let cases=[
+ {dispute_id:'c1',deal_id:'d1',deal_status:'STAFF_ARBITRATION',amount_centavos:4500000,issue_type:'functional_failure',report_day:3,buyer_offer_bps:1000,seller_counter_bps:500,opened_at:'2026-11-20T09:00:00Z',review_id:null,proposed_by:null,proposed_outcome:null,proposed_discount_bps:null,proposed_at:null,approval_decision:null,applied_at:null,
+  evidence:{issue:'Battery drains in twenty minutes.',serials:[['unit','SN-TEST-0001'],['battery','BAT-TEST-0007']],disclosures:['Unit: small scratch on the left palm rest','Add-on: original charger and a cooling pad'],videos:['Seller proof video (fingerprint 3fa9c1d20b7e...)','Buyer unboxing video (fingerprint 9b1e44a8c5d2...)']}},
+ {dispute_id:'c2',deal_id:'d2',deal_status:'RETURN_INSPECTION',amount_centavos:1800000,issue_type:'functional_failure',report_day:2,buyer_offer_bps:null,seller_counter_bps:null,opened_at:'2026-11-19T09:00:00Z',review_id:null,proposed_by:null,proposed_outcome:null,proposed_discount_bps:null,proposed_at:null,approval_decision:null,applied_at:null,
+  evidence:{issue:'SSD fails after boot.',serials:[['unit','SN-TEST-0002']],disclosures:['Unit: no issues known'],videos:['Return unboxing video (fingerprint c77d0e91aa31...)']}}];
+let selected=null,msg=null;const $=s=>document.querySelector(s);const who=()=>$('#who').value;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function renderQueue(){$('#queue').innerHTML=cases.map(c=>`<button class="card" aria-pressed="${c.dispute_id===selected}" data-id="${c.dispute_id}"><strong>${formatPhp(c.amount_centavos)}</strong> &middot; ${c.deal_status.replace('_',' ').toLowerCase()}<br><small>${STAGE_LABEL[caseStage(c)]}</small></button>`).join('');
+ document.querySelectorAll('.card').forEach(b=>b.onclick=()=>{selected=b.dataset.id;msg=null;render()});}
+function renderDetail(){const c=cases.find(x=>x.dispute_id===selected);if(!c){$('#detail').innerHTML='<p>Select a case to review the evidence.</p>';return}
+ const stage=caseStage(c);let h=`<h2>Case for ${formatPhp(c.amount_centavos)}</h2>`;
+ if(msg)h+=`<p class="msg ${msg.k}" role="${msg.k==='err'?'alert':'status'}">${esc(msg.t)}</p>`;
+ h+=`<p>Issue: ${c.issue_type.replace('_',' ')} (reported on day ${c.report_day} of 7). Buyer offer: ${c.buyer_offer_bps===null?'none':bpsToPercent(c.buyer_offer_bps)}. Seller counter: ${c.seller_counter_bps===null?'none':bpsToPercent(c.seller_counter_bps)}.</p>`;
+ h+=`<h3>Evidence</h3><p>${esc(c.evidence.issue)}</p>`+c.evidence.videos.map(v=>`<div class="vid">${esc(v)}</div><br>`).join('');
+ h+='<h4>Serial numbers</h4><ul>'+c.evidence.serials.map(s=>`<li>${esc(s[0])}: ${esc(s[1])}</li>`).join('')+'</ul><h4>Seller disclosures</h4><ul>'+c.evidence.disclosures.map(d=>`<li>${esc(d)}</li>`).join('')+'</ul><h3>Four-Eyes decision</h3>';
+ if(stage==='awaiting_second_staff'){const d=canApprove(c,who());
+  h+=`<p>Proposed: <strong>${OUTCOME_LABEL[c.proposed_outcome]}</strong>${c.proposed_discount_bps!==null?` at ${bpsToPercent(c.proposed_discount_bps)} (buyer receives about ${formatPhp(discountPreviewCentavos(c.amount_centavos,c.proposed_discount_bps))})`:''}. Prepared by ${c.proposed_by==='staff-A'?'Staff A':'Staff B'}.</p>${d.ok?'':`<p class="msg" role="note">${esc(d.reason)}</p>`}<button id="ap" ${d.ok?'':'disabled'}>Approve</button> <button id="rj" ${d.ok?'':'disabled'}>Reject</button>`;}
+ else if(stage==='approved_waiting_apply'){h+='<p>Approved. The escrow function applies the outcome and moves the money.</p>';}
+ else{const outs=allowedOutcomes(c.deal_status);h+=`<p><label>Outcome <select id="out">${outs.map(o=>`<option value="${o}">${OUTCOME_LABEL[o]}</option>`).join('')}</select></label></p><div id="disc"></div><p id="chk" class="msg" role="note" hidden></p><button id="sv">Save proposal</button>`;}
+ $('#detail').innerHTML=h;
+ if(stage==='awaiting_second_staff'){const dec=canApprove(c,who());if(dec.ok){$('#ap').onclick=()=>decide(c,'approved');$('#rj').onclick=()=>decide(c,'rejected');}}
+ else if(stage!=='approved_waiting_apply'){
+  const bps=()=>{const m=/^(\d{1,2})(?:\.(\d{1,2}))?$/.exec(($('#pct')||{value:''}).value.trim());return m?Number(m[1])*100+Number((m[2]||'').padEnd(2,'0')):null};
+  const chk=()=>{const o=$('#out').value;const e=validateProposal(o,o==='discount'?bps():null,o==='discount'&&$('#minor').checked,settings);$('#chk').hidden=!e;$('#chk').textContent=e||'';$('#sv').disabled=!!e};
+  const upd=()=>{const o=$('#out').value;$('#disc').innerHTML=o==='discount'?`<p><label>Discount % (cap ${bpsToPercent(settings.discount_cap_bps)}) <input id="pct" inputmode="decimal"></label></p><p><label><input type="checkbox" id="minor"> Minor or cosmetic issue (small credit only, max ${bpsToPercent(settings.minor_credit_cap_bps)})</label></p>`:'';
+   if(o==='discount'){$('#pct').oninput=chk;$('#minor').onchange=chk}chk()};
+  $('#out').onchange=upd;upd();
+  $('#sv').onclick=()=>{const o=$('#out').value;c.review_id='r-'+c.dispute_id;c.proposed_by=who();c.proposed_outcome=o;c.proposed_discount_bps=o==='discount'?bps():null;c.proposed_at=new Date().toISOString();c.approval_decision=null;msg={k:'ok',t:'Proposal saved. A different staff member must approve it.'};render()}}}
+function decide(c,v){if(v==='approved'){c.approval_decision='approved';msg={k:'ok',t:'Approved.'}}else{c.review_id=null;c.proposed_by=null;c.proposed_outcome=null;c.proposed_discount_bps=null;c.approval_decision=null;msg={k:'ok',t:'Rejected. A new proposal is needed.'}}render()}
+function render(){renderQueue();renderDetail()}$('#who').onchange=()=>{msg=null;render()};render();
+</script></body></html>
