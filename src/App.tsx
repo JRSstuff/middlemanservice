@@ -9,6 +9,7 @@ import { SafeSwapToaster, ErrorState, Skeleton } from '@/components/ui';
 // Page components
 import Dashboard from '@/pages/Dashboard';
 import NewDeal from '@/pages/NewDeal';
+import NewListing from '@/pages/NewListing';
 import DealDetail from '@/pages/DealDetail';
 import Payment from '@/pages/Payment';
 import Dispute from '@/pages/Dispute';
@@ -70,6 +71,7 @@ export function App() {
               <Route path="/" element={<AppShell />}>
                 <Route index element={<Dashboard />} />
                 <Route path="deals/new" element={<NewDeal />} />
+                <Route path="listings/new" element={<NewListing />} />
                 <Route path="deals/:id" element={<DealDetail />} />
                 <Route path="deals/:id/pay" element={<Payment />} />
                 <Route path="deals/:id/dispute" element={<Dispute />} />
