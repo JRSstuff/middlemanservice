@@ -34,17 +34,51 @@ describe('SafeSwap Money & Formatting Utilities', () => {
     expect(toMajorUnits(100)).toBe(1);
   });
 
-  it('calculates 3% standard escrow service fee accurately', () => {
-    // ₱175,000.00 (17500000 centavos) * 3% = ₱5,250.00 (525000 centavos)
-    expect(calculateServiceFee(17500000, 0.03)).toBe(525000);
-    // ₱50,000.00 (5000000 centavos) * 3% = ₱1,500.00 (150000 centavos)
-    expect(calculateServiceFee(5000000, 0.03)).toBe(150000);
-    expect(calculateServiceFee(50, 0.01)).toBe(1);
+  it('calculates the locked 2.5% escrow service fee accurately', () => {
+    // ₱175,000.00 (17500000 centavos) * 2.5% = ₱4,375.00 (437500 centavos)
+    expect(calculateServiceFee(17500000)).toBe(437500);
+    // ₱50,000.00 (5000000 centavos) * 2.5% = ₱1,250.00 (125000 centavos)
+    expect(calculateServiceFee(5000000)).toBe(125000);
+    expect(calculateServiceFee(100000)).toBe(2500);
+    expect(calculateServiceFee(500000)).toBe(12500);
+    expect(calculateServiceFee(50)).toBe(1);
   });
 
   it('calculates percentage discounts as whole centavos', () => {
     expect(calculatePercentageDiscount(10000, 0.15)).toBe(1500);
     expect(calculatePercentageDiscount(50, 0.01)).toBe(1);
+  });
+
+  it('supports zero, 2.5%, 100%, and half-centavo rounding boundaries', () => {
+    expect(calculatePercentageDiscount(12345, 0)).toBe(0);
+    expect(calculatePercentageDiscount(10000, 0.025)).toBe(250);
+    expect(calculatePercentageDiscount(12345, 1)).toBe(12345);
+    expect(calculatePercentageDiscount(50, 0.01)).toBe(1);
+    expect(calculatePercentageDiscount(49, 0.01)).toBe(0);
+    expect(calculatePercentageDiscount(50, 0.29)).toBe(15);
+  });
+
+  it('rejects invalid centavo amounts and discount rates', () => {
+    for (const amount of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      -1,
+      1.5,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]) {
+      expect(() => calculatePercentageDiscount(amount, 0.1)).toThrow(RangeError);
+    }
+
+    for (const rate of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      -0.01,
+      1.01,
+    ]) {
+      expect(() => calculatePercentageDiscount(100, rate)).toThrow(RangeError);
+    }
   });
 
   it('splits refunds into whole-centavo buyer and seller shares', () => {

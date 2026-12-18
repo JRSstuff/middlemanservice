@@ -384,7 +384,7 @@ export const DealDetail: React.FC = () => {
               <span className="font-mono font-medium">{formatMoney(deal.price_amount, deal.price_currency)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-ink-muted">Service Fee (3%):</span>
+              <span className="text-ink-muted">Service Fee (2.5%):</span>
               <span className="font-mono font-medium">{formatMoney(deal.service_fee_amount, deal.price_currency)}</span>
             </div>
             <div className="flex justify-between pt-2 border-t border-border font-bold text-sm">

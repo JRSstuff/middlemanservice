@@ -43,7 +43,7 @@ BEGIN
     'HELD',
     17500000, -- 175,000.00 PHP (in centavos)
     'PHP',
-    525000,   -- 5,250.00 PHP (3% service fee)
+    437500,   -- 4,375.00 PHP (2.5% service fee)
     'mock_pay_sess_held_001',
     timezone('utc', now() + interval '3 days')
   ) ON CONFLICT (id) DO NOTHING;
@@ -68,7 +68,7 @@ BEGIN
     'DELIVERED',
     72000000, -- 720,000.00 PHP
     'PHP',
-    1440000,  -- 14,400.00 PHP (2% service fee)
+    1800000,  -- 18,000.00 PHP (2.5% service fee)
     'mock_pay_sess_deliv_002',
     timezone('utc', now() - interval '4 hours'),
     timezone('utc', now() + interval '44 hours')
@@ -99,7 +99,7 @@ BEGIN
     'CREATED',
     5000000, -- 50,000.00 PHP
     'PHP',
-    150000,  -- 1,500.00 PHP (3%)
+    125000,  -- 1,250.00 PHP (2.5%)
     timezone('utc', now() + interval '5 days')
   ) ON CONFLICT (id) DO NOTHING;
 

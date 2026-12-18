@@ -23,7 +23,7 @@ describe('SafeSwap Security, Idempotency & Offline Checks', () => {
     // First submit succeeds
     const res1 = await manualQrphProvider.submitPaymentProof(dealId, {
       referenceNumber: ref,
-      amountCentavos: 18025000,
+      amountCentavos: 17937500,
       idempotencyKey: `test-key-1-${Date.now()}`,
     });
     expect(res1.status).toBe('PAYMENT_SUBMITTED');
@@ -31,7 +31,7 @@ describe('SafeSwap Security, Idempotency & Offline Checks', () => {
     // Duplicate submit with same idempotency key is idempotent
     const res2 = await manualQrphProvider.submitPaymentProof(dealId, {
       referenceNumber: ref,
-      amountCentavos: 18025000,
+      amountCentavos: 17937500,
       idempotencyKey: `test-key-1-${Date.now()}`,
     });
     expect(res2.status).toBe('PAYMENT_SUBMITTED');

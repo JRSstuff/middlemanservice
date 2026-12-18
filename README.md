@@ -198,7 +198,8 @@ stateDiagram-v2
 
 ### Return & Fee Methodology
 
-- Service fees and percentage discounts take a fractional rate (`0.03` means 3%) and round the result to the nearest centavo.
+- The locked escrow service fee is 2.5% of the order price (`0.025`), charged to the buyer on top of the price; the seller receives the full order price.
+- Percentage discounts take a fractional rate (`0.15` means 15%), must be between 0 and 1 inclusive, and use exact integer-centavo arithmetic rounded half-up to the nearest centavo.
 - Refund splits accept the buyer's amount in centavos; the seller receives the exact remainder, so both shares always sum to the refund total. Shares must be non-negative whole centavos, and the buyer share cannot exceed the total.
 - The seller pays return shipping for an undisclosed defect; otherwise, the buyer pays.
 
@@ -216,7 +217,7 @@ stateDiagram-v2
 > - [ ] **Escrow Trust Agreement**: Establish an Escrow Agency Agreement with a BSP-licensed commercial bank (e.g. BDO, BPI, UnionBank) so funds sit in a dedicated Escrow Trust Account rather than general operating funds.
 > - [ ] **AML/CFT Compliance (AMLC)**: Implement Anti-Money Laundering Council reporting procedures for transactions exceeding covered thresholds.
 > - [ ] **KYC / Identity Verification**: Enforce Level 2 KYC (government ID verification) for single or cumulative transactions exceeding ₱50,000.00.
-> - [ ] **Tax & BIR Withholding**: Clarify with an accountant whether the 3% escrow service fee requires VAT/income tax invoicing and withholding certificates (BIR Form 2307).
+> - [ ] **Tax & BIR Withholding**: Clarify with an accountant whether the 2.5% escrow service fee requires VAT/income tax invoicing and withholding certificates (BIR Form 2307).
 > - [ ] **Terms of Service**: Require all buyers and sellers to acknowledge:
 >   - Manual verification SLA: Receipts verified within **2 hours** (8:00 AM – 8:00 PM PHT).
 >   - Seller payout SLA: Disbursed via InstaPay within **24 hours** of buyer confirmation.
@@ -285,7 +286,7 @@ Authorized staff members can access the Staff Console at `/staff` to review inco
 1. Once a buyer confirms delivery inspection, the deal automatically moves to `PAYOUT_PENDING`.
 2. Staff navigate to `/staff` and switch to the **Seller Payouts** tab.
 3. Open the deal to reveal the seller's verified payout channel (GCash / Maya / Bank Name, Account Number, and Account Name).
-4. Perform the manual transfer via InstaPay or QR Ph in the corporate banking app for the exact net amount (`amount_centavos - fee_centavos`).
+4. Perform the manual transfer via InstaPay or QR Ph in the corporate banking app for the order price (`price_amount`); the buyer-paid service fee is collected on top of that amount.
 5. In SafeSwap, enter the outbound InstaPay / bank reference number and upload the disbursement screenshot.
 6. Click **Confirm Payout**.
    - *Note on Four-Eyes Rule*: The system enforces that the staff member who authorized the initial deposit verification cannot also execute the seller payout for that same deal. A second authorized staff member must record the payout.

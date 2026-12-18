@@ -27,20 +27,20 @@ BEGIN
     buyer_id, seller_id, title, description, terms, status, price_amount, price_currency, service_fee_amount
   ) VALUES (
     v_user_buyer, v_user_seller, 'Rolex Submariner Escrow', 'Mint with box',
-    'Buyer inspects within 48 hours', 'CREATED', 5000000, 'PHP', 150000
+    'Buyer inspects within 48 hours', 'CREATED', 5000000, 'PHP', 125000
   ) RETURNING id INTO v_test_deal;
 
   -- 1. Buyer submits payment proof -> PAYMENT_SUBMITTED
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_user_buyer::text, 'role', 'authenticated')::text, true);
   INSERT INTO public.payments (deal_id, direction, amount_centavos, reference_number, submitted_by)
-  VALUES (v_test_deal, 'in', 5150000, 'GCASH-998811', v_user_buyer);
+  VALUES (v_test_deal, 'in', 5125000, 'GCASH-998811', v_user_buyer);
   PERFORM public.transition_deal(v_test_deal, 'PAYMENT_SUBMITTED', 'Buyer submitted QR Ph proof');
   RAISE NOTICE 'SUCCESS: Buyer successfully submitted payment proof.';
 
   -- 2. Duplicate reference number is rejected (fraud protection test)
   BEGIN
     INSERT INTO public.payments (deal_id, direction, amount_centavos, reference_number, submitted_by)
-    VALUES (v_test_deal, 'in', 5150000, 'GCASH-998811', v_user_buyer);
+    VALUES (v_test_deal, 'in', 5125000, 'GCASH-998811', v_user_buyer);
     RAISE EXCEPTION 'TEST FAILED: Duplicate bank reference number was allowed!';
   EXCEPTION WHEN unique_violation THEN
     RAISE NOTICE 'SUCCESS: Duplicate bank reference number was correctly blocked by unique constraint.';
