@@ -67,6 +67,36 @@ export function getDealAmounts(deal: { price_amount: number; service_fee_amount:
   };
 }
 
+/** Calculate a discount using a fractional rate between 0 and 1. */
+export function calculatePercentageDiscount(amountInMinorUnits: number, discountRate: number): number {
+  if (!Number.isSafeInteger(amountInMinorUnits) || amountInMinorUnits < 0) {
+    throw new RangeError('The discount amount must be based on non-negative whole centavos.');
+  }
+  if (!Number.isFinite(discountRate) || discountRate < 0 || discountRate > 1) {
+    throw new RangeError('The discount rate must be between 0 and 1.');
+  }
+
+  // Round the decimal rate exactly so a half-centavo always rounds up.
+  const [mantissa, exponent = '0'] = discountRate.toString().split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const denominator = 10n ** BigInt(fraction.length - Number(exponent));
+  const numerator = BigInt(whole + fraction) * BigInt(amountInMinorUnits);
+  return Number((2n * numerator + denominator) / (2n * denominator));
+}
+
+/** Allocate a refund in centavos, with the remainder going to the seller. */
+export function calculateRefundSplit(total: number, buyerRefund: number): { buyer: number; seller: number } {
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(buyerRefund)
+      || total < 0 || buyerRefund < 0 || buyerRefund > total) {
+    throw new RangeError('Refunds must use non-negative whole centavos and cannot exceed the total.');
+  }
+  return { buyer: buyerRefund, seller: total - buyerRefund };
+}
+
+export function determineReturnShippingPayer(hasUndisclosedDefect: boolean): 'buyer' | 'seller' {
+  return hasUndisclosedDefect ? 'seller' : 'buyer';
+}
+
 /**
  * Shorten UUID for compact UI display
  */
