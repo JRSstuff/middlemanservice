@@ -18,14 +18,14 @@ export const ConfirmReceiptDialog: React.FC<ConfirmReceiptDialogProps> = ({
   onSuccess,
 }) => {
   const transitionMutation = useTransitionDeal(deal.id);
-  const netSellerPayout = deal.price_amount - (deal.service_fee_amount || 0);
+  const netSellerPayout = deal.price_amount;
 
   const handleConfirm = async () => {
     try {
       await transitionMutation.mutateAsync({
         targetStatus: 'CONFIRMED',
         action: 'Buyer Confirmed Delivery & Released Escrow',
-        note: `Funds released to seller ${deal.seller?.display_name || 'Seller'} minus service fee.`,
+        note: `Funds released to seller ${deal.seller?.display_name || 'Seller'}; the service fee was paid by the buyer.`,
       });
 
       showToast.success('Funds Released', 'Transaction completed successfully!');
@@ -58,9 +58,9 @@ export const ConfirmReceiptDialog: React.FC<ConfirmReceiptDialogProps> = ({
             <span className="font-mono font-medium">{formatMoney(deal.price_amount, deal.price_currency)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-ink-muted">SafeSwap Escrow Fee (3%):</span>
+            <span className="text-ink-muted">SafeSwap Escrow Fee (2.5%, paid by buyer):</span>
             <span className="font-mono font-medium text-ink-muted">
-              -{formatMoney(deal.service_fee_amount, deal.price_currency)}
+              {formatMoney(deal.service_fee_amount, deal.price_currency)}
             </span>
           </div>
           <div className="flex justify-between pt-2 border-t border-border font-bold text-base">

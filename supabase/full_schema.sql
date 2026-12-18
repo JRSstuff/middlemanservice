@@ -794,7 +794,7 @@ BEGIN
     'HELD',
     17500000, -- 175,000.00 PHP (in centavos)
     'PHP',
-    525000,   -- 5,250.00 PHP (3% fee)
+    437500,   -- 4,375.00 PHP (2.5% fee)
     'QRPH-DEP-111111',
     timezone('utc', now() + interval '3 days')
   ) ON CONFLICT (id) DO NOTHING;
@@ -803,11 +803,11 @@ BEGIN
   VALUES
     (v_deal1_id, v_seller_id, NULL, 'CREATED', 'Deal Terms Established', 'Seller Maria created transaction terms'),
     (v_deal1_id, v_buyer_id, 'CREATED', 'PAYMENT_SUBMITTED', 'Payment Receipt Submitted', 'Buyer uploaded QR Ph receipt with ref #BDO-982143'),
-    (v_deal1_id, v_staff_id, 'PAYMENT_SUBMITTED', 'HELD', 'Deposit Verified & Funds Held', 'SafeSwap staff verified ₱180,250.00 in escrow bank account. Funds locked.')
+    (v_deal1_id, v_staff_id, 'PAYMENT_SUBMITTED', 'HELD', 'Deposit Verified & Funds Held', 'SafeSwap staff verified ₱179,375.00 in escrow bank account. Funds locked.')
   ON CONFLICT DO NOTHING;
 
   INSERT INTO public.payments (deal_id, direction, amount_centavos, currency, reference_number, status, submitted_by, reviewed_by, reviewed_at)
-  VALUES (v_deal1_id, 'in', 18025000, 'PHP', 'BDO-982143', 'verified', v_buyer_id, v_staff_id, now() - interval '1 hour')
+  VALUES (v_deal1_id, 'in', 17937500, 'PHP', 'BDO-982143', 'verified', v_buyer_id, v_staff_id, now() - interval '1 hour')
   ON CONFLICT (direction, reference_number) DO NOTHING;
 
   -- Deal 2: DELIVERED (Rolex Submariner Date)
@@ -822,7 +822,7 @@ BEGIN
     'DELIVERED',
     72000000, -- 720,000.00 PHP
     'PHP',
-    2160000,  -- 21,600.00 PHP (3% fee)
+    1800000,  -- 18,000.00 PHP (2.5% fee)
     'QRPH-DEP-222222',
     timezone('utc', now() - interval '4 hours'),
     timezone('utc', now() + interval '44 hours')
@@ -852,7 +852,7 @@ BEGIN
     'CREATED',
     5000000, -- 50,000.00 PHP
     'PHP',
-    150000,  -- 1,500.00 PHP (3% fee)
+    125000,  -- 1,250.00 PHP (2.5% fee)
     timezone('utc', now() + interval '5 days')
   ) ON CONFLICT (id) DO NOTHING;
 

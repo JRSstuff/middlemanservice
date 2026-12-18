@@ -49,24 +49,57 @@ export function toMajorUnits(minorAmount: number): number {
   return minorAmount / 100;
 }
 
+export const PLATFORM_FEE_RATE = 0.025;
+
 /**
- * SafeSwap standard escrow service fee calculation (3% default)
+ * SafeSwap's locked 2.5% escrow service fee, rounded to the nearest centavo.
  */
-export function calculateServiceFee(
-  amountInMinorUnits: number,
-  feeRate = 0.03
-): number {
-  return Math.round(amountInMinorUnits * feeRate);
+export function calculateServiceFee(amountInMinorUnits: number): number {
+  return calculatePercentageDiscount(amountInMinorUnits, PLATFORM_FEE_RATE);
 }
 
 /**
- * Calculate a percentage discount in minor units, rounded to the nearest centavo.
+ * Convert a finite non-negative decimal number to an exact fraction.
+ */
+function toDecimalFraction(value: number): { numerator: bigint; denominator: bigint } {
+  const [coefficient, exponentPart] = value.toString().toLowerCase().split('e');
+  const exponent = exponentPart ? Number(exponentPart) : 0;
+  const [integerPart, fractionalPart = ''] = coefficient.split('.');
+  const scale = fractionalPart.length - exponent;
+  const numerator = BigInt(`${integerPart}${fractionalPart}`);
+
+  if (scale <= 0) {
+    return {
+      numerator: numerator * (10n ** BigInt(-scale)),
+      denominator: 1n,
+    };
+  }
+
+  return {
+    numerator,
+    denominator: 10n ** BigInt(scale),
+  };
+}
+
+/**
+ * Calculate a percentage discount in minor units. The rate is a fraction
+ * (`0.15` means 15%) and results are rounded half-up to a whole centavo.
  */
 export function calculatePercentageDiscount(
   amountInMinorUnits: number,
   discountRate: number
 ): number {
-  return Math.round(amountInMinorUnits * discountRate);
+  if (!Number.isSafeInteger(amountInMinorUnits) || amountInMinorUnits < 0) {
+    throw new RangeError('Discount amount must be a non-negative safe integer number of minor units.');
+  }
+
+  if (!Number.isFinite(discountRate) || discountRate < 0 || discountRate > 1) {
+    throw new RangeError('Discount rate must be a finite fraction between 0 and 1 (inclusive).');
+  }
+
+  const { numerator, denominator } = toDecimalFraction(discountRate);
+  const discountedAmount = BigInt(amountInMinorUnits) * numerator;
+  return Number((discountedAmount * 2n + denominator) / (denominator * 2n));
 }
 
 /**

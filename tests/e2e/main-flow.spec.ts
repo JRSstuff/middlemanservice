@@ -17,8 +17,8 @@ test.describe('SafeSwap Main Escrow Flow (Manual QR Ph)', () => {
       '48-hour mechanical shutter and sensor inspection window'
     );
 
-    // Verify 3% upfront fee disclosure
-    await expect(page.locator('text=3% Regulated Fee')).toBeVisible();
+    // Verify 2.5% upfront fee disclosure
+    await expect(page.locator('text=2.5% Regulated Fee')).toBeVisible();
 
     // Submit deal
     await page.click('button:has-text("Create Escrow Deal")');

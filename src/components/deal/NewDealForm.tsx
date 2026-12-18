@@ -56,7 +56,7 @@ export const NewDealForm: React.FC = () => {
 
   const priceMajor = watch('priceMajor') || 0;
   const priceMinor = toMinorUnits(priceMajor);
-  const serviceFeeMinor = calculateServiceFee(priceMinor, 0.03);
+  const serviceFeeMinor = calculateServiceFee(priceMinor);
   const totalBuyerDeposit = priceMinor + serviceFeeMinor;
   const netSellerPayout = priceMinor;
 
@@ -247,14 +247,14 @@ export const NewDealForm: React.FC = () => {
           <div className="p-4 bg-cream border border-border rounded-md space-y-2 text-sm">
             <div className="flex justify-between items-center text-xs font-bold uppercase tracking-wide text-ink-muted">
               <span>Upfront Escrow Fee Disclosure</span>
-              <Badge variant="success" size="sm">3% Regulated Fee</Badge>
+              <Badge variant="success" size="sm">2.5% Regulated Fee</Badge>
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-ink-muted">Item Subtotal:</span>
               <span className="font-mono font-medium font-tabular">{formatMoney(priceMinor, currency)}</span>
             </div>
             <div className="flex justify-between text-xs">
-              <span className="text-ink-muted">Escrow Protection Fee (3%):</span>
+              <span className="text-ink-muted">Escrow Protection Fee (2.5%):</span>
               <span className="font-mono font-medium font-tabular">{formatMoney(serviceFeeMinor, currency)}</span>
             </div>
             <div className="flex justify-between pt-2 border-t border-border font-bold text-sm">

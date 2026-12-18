@@ -351,7 +351,7 @@ export const StaffConsole: React.FC = () => {
                   <span className="font-mono">{formatMoney(selectedDeal.price_amount, selectedDeal.price_currency)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-ink-muted">3% Service Fee:</span>
+                  <span className="text-ink-muted">2.5% Service Fee:</span>
                   <span className="font-mono">{formatMoney(selectedDeal.service_fee_amount, selectedDeal.price_currency)}</span>
                 </div>
                 <div className="flex justify-between pt-1 border-t border-border font-bold text-sm">
