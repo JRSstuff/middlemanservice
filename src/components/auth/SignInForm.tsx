@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Button, Input, Card, showToast } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
-import { ShieldCheck, EnvelopeSimple, Lock, UserCircle, Handshake, CheckCircle } from '@phosphor-icons/react';
+import { ShieldCheck, EnvelopeSimple, Lock, UserCircle, Handshake } from '@phosphor-icons/react';
 
 const passwordSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -15,24 +15,23 @@ const signUpSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
   password: z.string().min(4, 'Password must be at least 4 characters'),
   displayName: z.string().min(2, 'Name must be at least 2 characters'),
-  role: z.enum(['buyer', 'seller', 'staff']),
 });
 
 type PasswordFormValues = z.infer<typeof passwordSchema>;
 type SignUpFormValues = z.infer<typeof signUpSchema>;
 
 export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) => {
-  const [tab, setTab] = useState<'demo' | 'password' | 'signup'>('demo');
-  const { signInAsDemo, signInWithPassword, signUp, isLoading } = useAuth();
+  const { signInAsDemo, signInWithPassword, signUp, isLoading, isDemoMode } = useAuth();
+  const [tab, setTab] = useState<'password' | 'signup'>('password');
 
   const passwordForm = useForm<PasswordFormValues>({
     resolver: zodResolver(passwordSchema),
-    defaultValues: { email: 'buyer@safeswap.dev', password: 'password123' },
+    defaultValues: { email: '', password: '' },
   });
 
   const signUpForm = useForm<SignUpFormValues>({
     resolver: zodResolver(signUpSchema),
-    defaultValues: { email: '', password: '', displayName: '', role: 'buyer' },
+    defaultValues: { email: '', password: '', displayName: '' },
   });
 
   const handleDemoSelect = (role: 'buyer' | 'seller' | 'staff') => {
@@ -53,9 +52,9 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
 
   const handleSignUpSubmit = async (values: SignUpFormValues) => {
     try {
-      await signUp(values.email, values.password, values.displayName, values.role);
-      showToast.success('Account Created', `Welcome to SafeSwap, ${values.displayName}!`);
-      onSuccess?.();
+      const { session } = await signUp(values.email, values.password, values.displayName);
+      if (session) onSuccess?.();
+      else showToast.info('Check your email', 'Confirm your address before signing in.');
     } catch (err: any) {
       showToast.error('Registration failed', err.message || 'Could not register account.');
     }
@@ -70,45 +69,36 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
           </span>
           <div>
             <h2 className="text-lg font-bold text-ink">Access SafeSwap</h2>
-            <p className="text-xs text-ink-muted">Escrow Platform Simulation Prototype</p>
+            <p className="text-xs text-ink-muted">{isDemoMode ? 'Local escrow demo' : 'Sign in to your escrow account'}</p>
           </div>
         </div>
       </Card.Header>
 
       <Card.Body className="space-y-4">
-        {/* Tab Switchers */}
-        <div className="grid grid-cols-3 gap-1 p-1 bg-cream border border-border rounded-md">
-          <button
-            type="button"
-            onClick={() => setTab('demo')}
-            className={`py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              tab === 'demo' ? 'bg-white shadow-sm text-ink border border-border font-bold' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            1-Click Demo
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('password')}
-            className={`py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              tab === 'password' ? 'bg-white shadow-sm text-ink border border-border font-bold' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('signup')}
-            className={`py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              tab === 'signup' ? 'bg-white shadow-sm text-ink border border-border font-bold' : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            Register
-          </button>
-        </div>
+        {!isDemoMode && (
+          <div className="grid grid-cols-2 gap-1 p-1 bg-cream border border-border rounded-md">
+            <button
+              type="button"
+              onClick={() => setTab('password')}
+              className={`py-1.5 text-xs font-medium rounded-sm transition-colors ${
+                tab === 'password' ? 'bg-white shadow-sm text-ink border border-border font-bold' : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('signup')}
+              className={`py-1.5 text-xs font-medium rounded-sm transition-colors ${
+                tab === 'signup' ? 'bg-white shadow-sm text-ink border border-border font-bold' : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              Register
+            </button>
+          </div>
+        )}
 
-        {/* Tab 1: Instant 1-Click Demo Login */}
-        {tab === 'demo' && (
+        {isDemoMode && (
           <div className="space-y-3">
             <p className="text-xs text-ink-muted">
               Select an official simulation persona. No email or password needed:
@@ -162,7 +152,7 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
         )}
 
         {/* Tab 2: Password Sign In */}
-        {tab === 'password' && (
+        {!isDemoMode && tab === 'password' && (
           <form onSubmit={passwordForm.handleSubmit(handlePasswordSubmit)} className="space-y-4">
             <Input
               label="Email Address"
@@ -182,14 +172,14 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
               error={passwordForm.formState.errors.password?.message}
               {...passwordForm.register('password')}
             />
-            <Button type="submit" variant="primary" fullWidth isLoading={isLoading}>
+            <Button type="submit" variant="primary" fullWidth isLoading={isLoading || passwordForm.formState.isSubmitting}>
               Sign In
             </Button>
           </form>
         )}
 
-        {/* Tab 3: Sign Up (Direct Registration, No Email Verification) */}
-        {tab === 'signup' && (
+        {/* Tab 3: Sign Up */}
+        {!isDemoMode && tab === 'signup' && (
           <form onSubmit={signUpForm.handleSubmit(handleSignUpSubmit)} className="space-y-3">
             <Input
               label="Full Name or Business Name"
@@ -217,33 +207,8 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
               {...signUpForm.register('password')}
             />
 
-            <div>
-              <label className="text-sm font-medium text-ink select-none block mb-1">
-                Account Role
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex items-center gap-2 p-2 border border-border rounded-md bg-white cursor-pointer hover:bg-hover text-xs font-medium">
-                  <input
-                    type="radio"
-                    value="buyer"
-                    defaultChecked
-                    {...signUpForm.register('role')}
-                  />
-                  <span>Buyer</span>
-                </label>
-                <label className="flex items-center gap-2 p-2 border border-border rounded-md bg-white cursor-pointer hover:bg-hover text-xs font-medium">
-                  <input
-                    type="radio"
-                    value="seller"
-                    {...signUpForm.register('role')}
-                  />
-                  <span>Seller</span>
-                </label>
-              </div>
-            </div>
-
-            <Button type="submit" variant="primary" fullWidth isLoading={isLoading} className="mt-2">
-              Create SafeSwap Account (Instant)
+            <Button type="submit" variant="primary" fullWidth isLoading={isLoading || signUpForm.formState.isSubmitting} className="mt-2">
+              Create SafeSwap Account
             </Button>
           </form>
         )}
@@ -251,7 +216,7 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
 
       <Card.Footer className="text-center justify-center">
         <p className="text-xs text-ink-muted">
-          Local prototype mode — no email confirmation required.
+          {isDemoMode ? 'Demo accounts use sample data.' : 'New accounts may require email confirmation.'}
         </p>
       </Card.Footer>
     </Card>
