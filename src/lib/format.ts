@@ -60,6 +60,48 @@ export function calculateServiceFee(
 }
 
 /**
+ * Calculate a percentage discount in minor units, rounded to the nearest centavo.
+ */
+export function calculatePercentageDiscount(
+  amountInMinorUnits: number,
+  discountRate: number
+): number {
+  return Math.round(amountInMinorUnits * discountRate);
+}
+
+/**
+ * Allocate a refund between buyer and seller; the seller receives the remainder.
+ */
+export function calculateRefundSplit(
+  totalInMinorUnits: number,
+  buyerRefundInMinorUnits: number
+): { buyer: number; seller: number } {
+  if (
+    !Number.isInteger(totalInMinorUnits) ||
+    !Number.isInteger(buyerRefundInMinorUnits) ||
+    totalInMinorUnits < 0 ||
+    buyerRefundInMinorUnits < 0 ||
+    buyerRefundInMinorUnits > totalInMinorUnits
+  ) {
+    throw new RangeError('Refund amounts must be whole, non-negative minor units and the buyer share cannot exceed the total.');
+  }
+
+  return {
+    buyer: buyerRefundInMinorUnits,
+    seller: totalInMinorUnits - buyerRefundInMinorUnits,
+  };
+}
+
+/**
+ * Seller pays return shipping only when the item has an undisclosed defect.
+ */
+export function determineReturnShippingPayer(
+  hasUndisclosedDefect: boolean
+): 'buyer' | 'seller' {
+  return hasUndisclosedDefect ? 'seller' : 'buyer';
+}
+
+/**
  * Shorten UUID for compact UI display
  */
 export function truncateId(id: string): string {
