@@ -1,12 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import DealDetail from './DealDetail';
+import { AuthProvider } from '@/hooks/useAuth';
 
 describe('DealDetail Page', () => {
+  afterEach(() => localStorage.removeItem('SAFESWAP_DEMO_PERSONA'));
   it('renders without crashing for mock deal 11111111-1111-1111-1111-111111111111', async () => {
+    localStorage.setItem('SAFESWAP_DEMO_PERSONA', 'buyer');
     const queryClient = new QueryClient({
       defaultOptions: {
         queries: {
@@ -17,11 +20,13 @@ describe('DealDetail Page', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/deals/11111111-1111-1111-1111-111111111111']}>
-          <Routes>
-            <Route path="/deals/:id" element={<DealDetail />} />
-          </Routes>
-        </MemoryRouter>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/deals/11111111-1111-1111-1111-111111111111']}>
+            <Routes>
+              <Route path="/deals/:id" element={<DealDetail />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthProvider>
       </QueryClientProvider>
     );
 

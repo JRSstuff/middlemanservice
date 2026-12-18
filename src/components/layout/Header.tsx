@@ -2,20 +2,26 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
-import { Button, Badge } from '@/components/ui';
+import { Button, Badge, showToast } from '@/components/ui';
 import {
   ShieldCheck,
   Bell,
   SignOut,
-  WifiSlash,
-  ArrowsClockwise,
-  User,
 } from '@phosphor-icons/react';
 
 export const Header: React.FC = () => {
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, signOut, isDemoMode } = useAuth();
   const { isOnline, pendingQueueCount } = useOnlineStatus();
   const navigate = useNavigate();
+
+  async function handleSignOut() {
+    try {
+      await signOut();
+      navigate('/auth', { replace: true });
+    } catch {
+      showToast.error('Could not sign out', 'Please try again.');
+    }
+  }
 
   return (
     <header className="sticky top-0 z-30 bg-cream/95 backdrop-blur-none border-b border-border safe-top">
@@ -46,11 +52,13 @@ export const Header: React.FC = () => {
         {/* Right Actions */}
         <div className="flex items-center gap-2">
           {/* Quick links */}
-          <Link to="/staff" className="focus-ring rounded-md">
+          {(profile?.role === 'staff' || profile?.role === 'admin') && <Link to="/staff" className="focus-ring rounded-md">
             <Button size="sm" variant="secondary" className="text-xs">
               Staff Console
             </Button>
-          </Link>
+          </Link>}
+
+          {isDemoMode && user && <Link to="/auth" className="text-xs">Switch demo role</Link>}
 
           <Link to="/gallery" className="hidden sm:inline-block">
             <Button size="sm" variant="ghost">
@@ -78,7 +86,7 @@ export const Header: React.FC = () => {
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => signOut()}
+                  onClick={handleSignOut}
                   className="p-1.5 h-8 w-8 text-ink-muted hover:text-ink"
                   aria-label="Sign out"
                 >

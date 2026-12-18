@@ -633,6 +633,8 @@ CREATE POLICY "profiles_select_all" ON public.profiles FOR SELECT TO authenticat
 DROP POLICY IF EXISTS "profiles_update_own" ON public.profiles;
 CREATE POLICY "profiles_update_own" ON public.profiles FOR UPDATE TO authenticated
   USING ((select auth.uid()) = id) WITH CHECK ((select auth.uid()) = id);
+REVOKE UPDATE ON public.profiles FROM PUBLIC, anon, authenticated;
+GRANT UPDATE (display_name, avatar_url, phone) ON public.profiles TO authenticated;
 
 -- Deals: Participants & staff can select
 DROP POLICY IF EXISTS "deals_select_participant" ON public.deals;

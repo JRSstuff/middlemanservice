@@ -80,8 +80,9 @@ export const FALLBACK_TIMELINES: Record<string, TimelineRow[]> = {
 };
 
 export function useDeal(id?: string) {
+  const { user } = useAuth();
   return useQuery({
-    queryKey: ['deal', id],
+    queryKey: ['deal', id, user?.id],
     queryFn: async (): Promise<DealDetailData> => {
       if (!id) throw new Error('Deal ID required');
 
@@ -138,7 +139,7 @@ export function useDeal(id?: string) {
         throw err;
       }
     },
-    enabled: Boolean(id),
+    enabled: Boolean(id && user),
     staleTime: 1000 * 60,
   });
 }

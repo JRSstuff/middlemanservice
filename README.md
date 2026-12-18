@@ -76,7 +76,7 @@ Dedicated operational interface for SafeSwap escrow officers. Allows staff to ma
 ---
 
 ### 5. 1-Click Simulation Personas & Prototype Auth (`/auth`)
-Instant role switching for prototype testing and evaluation. Allows evaluators and developers to toggle between **Buyer Alex**, **Seller Maria**, and **Staff Specialist** with a single click, completely eliminating email confirmation roadblocks.
+With placeholder Supabase credentials, the local demo lets you select **Buyer Alex**, **Seller Maria**, or **Staff Specialist**. With Supabase configured, sign in with a real account. The Staff Console requires a staff or admin profile.
 
 | Desktop View | Mobile View |
 | :---: | :---: |
@@ -223,7 +223,7 @@ stateDiagram-v2
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4 design tokens, Radix UI accessible primitives.
 - **PWA**: `vite-plugin-pwa` (Workbox) with offline precaching, standalone mobile display, and install prompts.
 - **Backend & Database**: Supabase (Postgres with version-controlled migrations, Row Level Security, Storage, Realtime).
-- **Offline / Local Sync**: TanStack Query persisted cache (24h localStorage) paired with Dexie.js (IndexedDB) for offline mutation queues with automatic background retry upon reconnection.
+- **Offline / Local Sync**: TanStack Query keeps signed-in query data in memory and persists demo queries for up to 24 hours. Dexie.js (IndexedDB) stores offline mutation queues for retry on reconnection.
 - **Testing Suite**: Vitest (58 tests covering state machine transitions, QR Ph provider, offline queue, and UI components), SQL RLS isolation tests, and Playwright screenshot automation harness.
 
 ---
@@ -268,7 +268,7 @@ npm run build
 Authorized staff members can access the Staff Console at `/staff` to review incoming payments, disburse seller funds, and handle disputes under an auditable workflow.
 
 ### How Staff Verify a Payment:
-1. Navigate to `/staff` (accessible in dev mode or with staff persona).
+1. Navigate to `/staff` (sign in with a staff account or select the staff persona in the local demo).
 2. On the **Incoming Payments** tab, select a pending transaction in `PAYMENT_SUBMITTED` status.
 3. Review the buyer's uploaded proof receipt and stated reference number against SafeSwap's banking/e-wallet app statement.
 4. Verify the exact amount received matches the required total centavos.
