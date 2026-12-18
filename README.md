@@ -228,6 +228,34 @@ stateDiagram-v2
 
 ---
 
+## 🗄️ Database Setup
+
+The database is Supabase (Postgres) with Row Level Security. Schema changes live in `supabase/migrations/` as numbered SQL files and are applied in order.
+
+### Set up a fresh database
+1. Create a new Supabase project. Use a throwaway project for testing, never one with real data.
+2. Install the Supabase CLI, then run `supabase login` and `supabase link --project-ref <your-project-ref>`.
+3. Run `supabase db push`. All migrations must apply without errors.
+4. In the Supabase dashboard (Table Editor), confirm that every table shows **RLS enabled**.
+5. Create demo accounts for buyer, seller and two staff users. Use placeholder passwords marked demo-only. Two staff accounts are needed to demo the Four-Eyes rule.
+
+### Security rules enforced by the database
+- Money is stored as whole centavos (integers), never decimals.
+- Clients cannot change deal status or money. Status changes go through the `transition_deal` SECURITY DEFINER function.
+- Bank and InstaPay reference numbers are unique, so a receipt cannot be reused.
+- Row Level Security limits each user to their own deals.
+- Four-Eyes: the staff member who verified a deposit cannot also record the payout.
+
+### Environment
+Copy `.env.example` to `.env` and fill in the Supabase URL and anon key. Never commit `.env` or the service-role key.
+
+### Migration test log
+| Date | Run by | Fresh project | Migrations applied without errors | Notes |
+|---|---|---|---|---|
+| | | | | |
+
+---
+
 ## 🚀 Local Development Flow
 
 ### Setup & Installation
