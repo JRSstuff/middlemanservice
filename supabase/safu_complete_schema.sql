@@ -511,6 +511,7 @@ RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   v_deal    public.deals%ROWTYPE;
+  v_prev_status public.deal_status;
   v_uid     uuid := (SELECT auth.uid());
   v_role    public.user_role := public.safu_role();
   v_is_staff boolean := public.is_staff();
@@ -524,6 +525,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Deal not found' USING ERRCODE = 'P0002';
   END IF;
+  v_prev_status := v_deal.status;
 
   -- Terminal lock (DEF-06): payout/status cannot change after RELEASED/REFUNDED/CANCELLED
   IF v_deal.status IN ('RELEASED', 'REFUNDED', 'CANCELLED') THEN
@@ -605,7 +607,7 @@ BEGIN
   RETURNING * INTO v_deal;
 
   INSERT INTO public.deal_timeline (deal_id, actor_id, from_status, to_status, action, note)
-  VALUES (p_deal_id, v_uid, v_deal.status, p_target_status, p_action, p_note);
+  VALUES (p_deal_id, v_uid, v_prev_status, p_target_status, p_action, p_note);
 
   IF v_is_staff THEN
     INSERT INTO public.staff_actions (staff_id, action, target_deal_id, metadata)

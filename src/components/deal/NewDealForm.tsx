@@ -163,7 +163,7 @@ export const NewDealForm: React.FC = () => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+        <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">
           {/* Role selector */}
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-ink">My Role in this Transaction</label>

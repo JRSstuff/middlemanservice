@@ -97,4 +97,15 @@ describe('SAFU Security, Idempotency & Four-Eyes Checks', () => {
     });
     expect(ok.success).toBe(true);
   });
+
+  it('captures previous deal status before RETURNING * in SQL transition_deal', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const sqlPath = path.resolve(process.cwd(), 'supabase/safu_complete_schema.sql');
+    const sql = fs.readFileSync(sqlPath, 'utf8');
+    expect(sql.charCodeAt(0)).not.toBe(0xfeff);
+    expect(sql).toContain('v_prev_status public.deal_status;');
+    expect(sql).toContain('v_prev_status := v_deal.status;');
+    expect(sql).toContain('VALUES (p_deal_id, v_uid, v_prev_status, p_target_status, p_action, p_note);');
+  });
 });
