@@ -4,6 +4,7 @@ import { createListingSchema } from './validation';
 const valid = {
   deviceName: 'iPhone 13',
   brand: 'Apple',
+  model: 'iPhone 13',
   condition: 'used' as const,
   priceMajor: 25000,
   serialNumber: 'ABC12345',

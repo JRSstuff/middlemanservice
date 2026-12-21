@@ -40,6 +40,7 @@ export const LISTING_CONDITIONS = ['new', 'like_new', 'used'] as const;
 export const createListingSchema = z.object({
   deviceName: z.string().trim().min(1, 'Device name is required'),
   brand: z.string().trim().min(1, 'Brand is required'),
+  model: z.string().trim().min(1, 'Model is required').max(80, 'Model must be 80 characters or fewer'),
   condition: z.enum(LISTING_CONDITIONS, { message: 'Choose a condition' }),
   priceMajor: z
     .number({ message: 'Enter a price greater than 0' })

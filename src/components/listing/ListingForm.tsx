@@ -7,7 +7,29 @@ import { Card, Input, Select, SelectItem, Button, showToast } from '@/components
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import { toMinorUnits } from '@/lib/format';
-import { FALLBACK_LISTINGS, type Listing } from '@/lib/listings-store';
+
+const CONDITION_LABELS: Record<string, string> = {
+  new: 'New',
+  like_new: 'Like new',
+  used: 'Used',
+};
+
+type SaveError = { code?: string; message?: string } | null;
+
+// Turns a database or network error into a message the seller can act on.
+function describeSaveError(error: SaveError): string {
+  const message = (error?.message ?? '').toLowerCase();
+  if (message.includes('fetch')) {
+    return 'Could not reach the server. Check your internet connection and try again.';
+  }
+  if (error?.code === '42501') {
+    return 'Your account is not allowed to create listings. Sign in as a seller and try again.';
+  }
+  if (error?.code === '23514') {
+    return 'A value is outside the allowed range. Check the field lengths and the price.';
+  }
+  return 'The listing could not be saved. Please try again.';
+}
 
 export const ListingForm: React.FC = () => {
   const navigate = useNavigate();
@@ -24,6 +46,7 @@ export const ListingForm: React.FC = () => {
     defaultValues: {
       deviceName: '',
       brand: '',
+      model: '',
       condition: undefined,
       priceMajor: undefined,
       serialNumber: '',
@@ -33,27 +56,68 @@ export const ListingForm: React.FC = () => {
 
   const onSubmit = async (values: CreateListingFormValues) => {
     setSubmitError('');
+
+    if (!user) {
+      setSubmitError('Sign in as a seller to create a listing.');
+      return;
+    }
+
+    let listingId: string | null = null;
+
     try {
-      const listing: Listing = {
-        id: crypto.randomUUID(),
-        seller_id: user?.id || '00000000-0000-0000-0000-000000000001',
-        device_name: values.deviceName,
-        brand: values.brand,
-        condition: values.condition,
-        price_amount: toMinorUnits(values.priceMajor),
-        price_currency: 'PHP',
-        serial_number: values.serialNumber,
-        disclosure: values.disclosure,
-        created_at: new Date().toISOString(),
-      };
+      // 1. The listing itself. The database sets status to "draft" on its own.
+      const { data: listing, error: listingError } = await (supabase.from('listings') as any)
+        .insert({
+          seller_id: user.id,
+          title: values.deviceName.trim(),
+          brand: values.brand.trim(),
+          model: values.model.trim(),
+          price_centavos: toMinorUnits(values.priceMajor),
+        })
+        .select('id')
+        .single();
 
-      const { error } = await (supabase.from('listings') as any).insert(listing);
-      if (error) FALLBACK_LISTINGS.unshift(listing);
+      if (listingError || !listing) {
+        setSubmitError(describeSaveError(listingError));
+        return;
+      }
+      listingId = listing.id as string;
 
-      showToast.success('Listing submitted!', `${values.deviceName} is ready for review.`);
+      // 2. The serial number goes in its own table, linked by listing_id.
+      const { error: serialError } = await (supabase.from('serials') as any).insert({
+        listing_id: listingId,
+        component: 'unit',
+        serial_number: values.serialNumber.trim(),
+      });
+      if (serialError) throw serialError;
+
+      // 3. Disclosures: the unit's condition (provisional, see note) and the add-ons.
+      const { error: disclosureError } = await (supabase.from('disclosures') as any).insert([
+        {
+          listing_id: listingId,
+          kind: 'unit',
+          description: `Condition: ${CONDITION_LABELS[values.condition] ?? values.condition}`,
+        },
+        {
+          listing_id: listingId,
+          kind: 'add_on',
+          description: values.disclosure.trim(),
+        },
+      ]);
+      if (disclosureError) throw disclosureError;
+
+      showToast.success('Listing saved', `${values.deviceName} was saved as a draft.`);
       navigate('/');
-    } catch {
-      setSubmitError('Something went wrong. Please try again.');
+    } catch (err) {
+      // Best effort: hide the half-created listing. The database may refuse this.
+      if (listingId) {
+        try {
+          await (supabase.from('listings') as any).update({ status: 'withdrawn' }).eq('id', listingId);
+        } catch {
+          /* ignore */
+        }
+      }
+      setSubmitError(describeSaveError(err as SaveError));
     }
   };
 
@@ -72,6 +136,7 @@ export const ListingForm: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Input label="Model" placeholder="e.g. iPhone 13" error={errors.model?.message} {...register('model')} />
             <Controller
               name="condition"
               control={control}
@@ -89,6 +154,9 @@ export const ListingForm: React.FC = () => {
                 </Select>
               )}
             />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input
               label="Price (PHP)"
               type="number"
@@ -97,15 +165,14 @@ export const ListingForm: React.FC = () => {
               error={errors.priceMajor?.message}
               {...register('priceMajor', { setValueAs: (v) => (v === '' || v == null ? undefined : Number(v)) })}
             />
+            <Input
+              label="Serial Number"
+              placeholder="Manufacturer serial / IMEI"
+              hint="Buyers use this to check the device is genuine"
+              error={errors.serialNumber?.message}
+              {...register('serialNumber')}
+            />
           </div>
-
-          <Input
-            label="Serial Number"
-            placeholder="Manufacturer serial / IMEI"
-            hint="Buyers use this to check the device is genuine"
-            error={errors.serialNumber?.message}
-            {...register('serialNumber')}
-          />
 
           <Input
             label="Add-ons & Defects Disclosure"
