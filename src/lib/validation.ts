@@ -11,14 +11,15 @@ export const createDealSchema = z.object({
     .optional(),
   terms: z
     .string()
-    .min(10, 'Inspection terms must be at least 10 characters detailing condition or acceptance criteria'),
+    .min(
+      10,
+      'Inspection terms must be at least 10 characters detailing condition or acceptance criteria',
+    ),
   priceMajor: z
     .number()
     .positive('Price must be greater than zero')
     .min(1, 'Minimum amount is 1.00'),
-  priceCurrency: z
-    .string()
-    .length(3, 'Currency must be 3-letter ISO code'),
+  priceCurrency: z.string().length(3, 'Currency must be 3-letter ISO code'),
   counterpartyEmail: z
     .string()
     .email('Please enter a valid counterparty email address'),
@@ -26,6 +27,27 @@ export const createDealSchema = z.object({
 });
 
 export type CreateDealFormValues = z.infer<typeof createDealSchema>;
+
+export const LISTING_CONDITIONS = ['new', 'like_new', 'used'] as const;
+
+export const createListingSchema = z.object({
+  deviceName: z.string().trim().min(1, 'Device name is required'),
+  brand: z.string().trim().min(1, 'Brand is required'),
+  condition: z.enum(LISTING_CONDITIONS, { message: 'Choose a condition' }),
+  priceMajor: z
+    .number({ message: 'Enter a price greater than 0' })
+    .positive('Enter a price greater than 0'),
+  serialNumber: z
+    .string()
+    .trim()
+    .min(5, 'Serial number must be at least 5 characters'),
+  disclosure: z
+    .string()
+    .trim()
+    .min(1, 'List add-ons and defects, or write None'),
+});
+
+export type CreateListingFormValues = z.infer<typeof createListingSchema>;
 
 export const deliveryProofSchema = z.object({
   proofType: z.enum(['tracking_number', 'photo', 'file', 'notes']),

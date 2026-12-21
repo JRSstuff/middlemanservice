@@ -1,10 +1,31 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+vi.mock('./supabase', () => ({
+  isDemoMode: true,
+  supabase: {
+    from: vi.fn(),
+    auth: {
+      getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+      onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+    },
+    storage: {
+      from: vi.fn(() => ({
+        upload: vi.fn().mockResolvedValue({ error: null }),
+      })),
+    },
+  },
+}));
+
 import { manualQrphProvider } from './manual-qrph-provider';
+import { resetDemoStore, SEED_USER_IDS } from './safu-store';
 import { canTransition } from './state-machine';
 
-describe('SafeSwap Security, Idempotency & Offline Checks', () => {
+describe('SAFU Security, Idempotency & Four-Eyes Checks', () => {
+  beforeEach(() => {
+    resetDemoStore();
+  });
+
   it('prevents buyers from directly modifying status or executing staff transitions', () => {
-    // Buyers can only submit payment or confirm receipt
     expect(canTransition('PAYMENT_SUBMITTED', 'HELD', 'buyer')).toBe(false);
     expect(canTransition('PAYOUT_PENDING', 'RELEASED', 'buyer')).toBe(false);
     expect(canTransition('DISPUTED', 'RELEASED', 'buyer')).toBe(false);
@@ -16,38 +37,64 @@ describe('SafeSwap Security, Idempotency & Offline Checks', () => {
     expect(canTransition('PAYOUT_PENDING', 'RELEASED', 'seller')).toBe(false);
   });
 
-  it('rejects duplicate bank reference numbers', async () => {
-    const dealId = '11111111-1111-1111-1111-111111111111';
-    const ref = `GCASH-DUP-${Date.now()}`;
+  it('is idempotent on the same idempotency key and rejects duplicate bank references with different keys', async () => {
+    const dealId = '33333333-3333-3333-3333-333333333333';
+    const ref = 'GCASH-DUP-1001';
+    const firstKey = 'idem-key-alpha';
+    const secondKey = 'idem-key-beta';
 
     // First submit succeeds
     const res1 = await manualQrphProvider.submitPaymentProof(dealId, {
       referenceNumber: ref,
-      amountCentavos: 18025000,
-      idempotencyKey: `test-key-1-${Date.now()}`,
+      amountCentavos: 3_895_000,
+      idempotencyKey: firstKey,
     });
     expect(res1.status).toBe('PAYMENT_SUBMITTED');
 
-    // Duplicate submit with same idempotency key is idempotent
-    const res2 = await manualQrphProvider.submitPaymentProof(dealId, {
+    // Retry with the exact same idempotency key returns the same payment record
+    const retry = await manualQrphProvider.submitPaymentProof(dealId, {
       referenceNumber: ref,
-      amountCentavos: 18025000,
-      idempotencyKey: `test-key-1-${Date.now()}`,
+      amountCentavos: 3_895_000,
+      idempotencyKey: firstKey,
     });
-    expect(res2.status).toBe('PAYMENT_SUBMITTED');
+    expect(retry.status).toBe('PAYMENT_SUBMITTED');
+    expect(retry.paymentId).toBe(res1.paymentId);
+
+    // Submitting the exact same bank reference with a DIFFERENT idempotency key MUST be rejected
+    await expect(
+      manualQrphProvider.submitPaymentProof(dealId, {
+        referenceNumber: ref,
+        amountCentavos: 3_895_000,
+        idempotencyKey: secondKey,
+      }),
+    ).rejects.toThrow(/already been used|duplicate/i);
   });
 
   it('requires an explanation when staff rejects a payment receipt', async () => {
-    const dealId = '11111111-1111-1111-1111-111111111111';
+    const dealId = '33333333-3333-3333-3333-333333333333';
     await expect(
-      manualQrphProvider.rejectPayment(dealId, 'staff-01', '')
+      manualQrphProvider.rejectPayment(dealId, SEED_USER_IDS.staffA, ''),
     ).rejects.toThrow(/rejection reason is required/i);
   });
 
   it('requires an outbound reference when staff disburses payout', async () => {
     const dealId = '22222222-2222-2222-2222-222222222222';
     await expect(
-      manualQrphProvider.confirmPayout(dealId, 'staff-02', { payoutReference: '' })
+      manualQrphProvider.confirmPayout(dealId, SEED_USER_IDS.staffB, { payoutReference: '' }),
     ).rejects.toThrow(/payout reference number is required/i);
+  });
+
+  it('blocks the deposit verifier from approving payout on the same deal (Four-Eyes)', async () => {
+    const dealId = '22222222-2222-2222-2222-222222222222'; // Staff Officer A verified seed deposit
+    await expect(
+      manualQrphProvider.confirmPayout(dealId, SEED_USER_IDS.staffA, {
+        payoutReference: 'INSTAPAY-OUT-001',
+      }),
+    ).rejects.toThrow(/Four-Eyes/i);
+
+    const ok = await manualQrphProvider.confirmPayout(dealId, SEED_USER_IDS.staffB, {
+      payoutReference: 'INSTAPAY-OUT-002',
+    });
+    expect(ok.success).toBe(true);
   });
 });

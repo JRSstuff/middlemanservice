@@ -4,10 +4,12 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary, type FallbackProps } from 'react-error-boundary';
 import { queryClient } from '@/lib/query-client';
 import { AppShell } from '@/components/layout/AppShell';
+import { AuthGuard } from '@/components/auth/AuthGuard';
 import { SafeSwapToaster, ErrorState, Skeleton } from '@/components/ui';
 
 // Page components
 import Dashboard from '@/pages/Dashboard';
+import NewListing from '@/pages/NewListing';
 import NewDeal from '@/pages/NewDeal';
 import DealDetail from '@/pages/DealDetail';
 import Payment from '@/pages/Payment';
@@ -32,7 +34,7 @@ function PageLoader() {
 
 function GlobalErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
   React.useEffect(() => {
-    console.error('SafeSwap Uncaught App Error:', error);
+    console.error('SAFU Uncaught App Error:', error);
   }, [error]);
 
   const errorMessage =
@@ -49,7 +51,7 @@ function GlobalErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
           onGoHome={() => (window.location.href = '/')}
         />
         {import.meta.env.DEV && errorStack && (
-          <details className="p-3 bg-red-50 border border-red-200 text-red-950 text-xs rounded font-mono overflow-auto max-h-60">
+          <details className="p-3 bg-blush border border-ink/20 text-ink text-xs rounded font-mono overflow-auto max-h-60">
             <summary className="cursor-pointer font-bold mb-2">Error Details (Development Only)</summary>
             <pre className="whitespace-pre-wrap">{errorStack}</pre>
           </details>
@@ -66,18 +68,26 @@ export function App() {
         <BrowserRouter>
           <Suspense fallback={<PageLoader />}>
             <Routes>
-              {/* App Shell routes */}
+              {/* App Shell routes — AuthProvider is already mounted in src/main.tsx */}
               <Route path="/" element={<AppShell />}>
                 <Route index element={<Dashboard />} />
+                <Route path="auth" element={<SignIn />} />
+                <Route path="listings/new" element={<NewListing />} />
                 <Route path="deals/new" element={<NewDeal />} />
                 <Route path="deals/:id" element={<DealDetail />} />
                 <Route path="deals/:id/pay" element={<Payment />} />
                 <Route path="deals/:id/dispute" element={<Dispute />} />
                 <Route path="disputes" element={<Dispute />} />
+                <Route
+                  path="staff"
+                  element={
+                    <AuthGuard requireStaff>
+                      <StaffConsole />
+                    </AuthGuard>
+                  }
+                />
                 <Route path="notifications" element={<Notifications />} />
                 <Route path="profile" element={<Profile />} />
-                <Route path="auth" element={<SignIn />} />
-                <Route path="staff" element={<StaffConsole />} />
                 <Route path="gallery" element={<ComponentGallery />} />
                 <Route path="404" element={<NotFound />} />
                 <Route path="*" element={<Navigate to="/404" replace />} />

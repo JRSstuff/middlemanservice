@@ -36,7 +36,7 @@ export const PriceBreakdown: React.FC<PriceBreakdownProps> = ({ priceMinor, curr
           <dd className="font-mono text-ink">{formatMoney(buyerPays, currency)}</dd>
         </div>
       </dl>
-      <p className="text-[11px] text-ink-light">Before the SafeSwap service fee.</p>
+      <p className="text-[11px] text-ink-light">Before the SAFU 2.5% escrow fee.</p>
     </div>
   );
 };

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Dialog, Input, Select, SelectItem, Button, showToast } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
-import { supabase } from '@/lib/supabase';
+import { isDemoMode, supabase } from '@/lib/supabase';
 import { Bank, WarningCircle } from '@phosphor-icons/react';
 
 interface SellerPayoutModalProps {
@@ -35,7 +35,7 @@ export const SellerPayoutModal: React.FC<SellerPayoutModalProps> = ({
 
     setIsSaving(true);
     try {
-      if (user?.id) {
+      if (user?.id && !isDemoMode) {
         await (supabase.from('seller_payout_methods') as any).upsert({
           seller_id: user.id,
           account_name: accountName.trim(),
@@ -44,7 +44,7 @@ export const SellerPayoutModal: React.FC<SellerPayoutModalProps> = ({
           is_default: true,
         });
       }
-      showToast.success('Payout Method Saved', 'SafeSwap staff will disburse confirmed escrow payouts to this account.');
+      showToast.success('Payout Method Saved', 'SAFU staff will disburse confirmed escrow payouts to this account.');
       onOpenChange(false);
       onSaved?.();
     } catch (err: any) {
@@ -67,7 +67,7 @@ export const SellerPayoutModal: React.FC<SellerPayoutModalProps> = ({
         </Dialog.Header>
 
         <Dialog.Description>
-          Enter the QR Ph / InstaPay bank account or e-wallet where you want to receive your escrow proceeds.
+          Enter the QR Ph / InstaPay bank account or e-wallet where you want to receive your SAFU escrow payouts.
         </Dialog.Description>
 
         <form onSubmit={handleSave} className="space-y-4 my-4">
@@ -96,7 +96,7 @@ export const SellerPayoutModal: React.FC<SellerPayoutModalProps> = ({
             <div className="p-2.5 bg-cream border border-border rounded text-xs text-ink flex items-start gap-2">
               <WarningCircle size={18} className="shrink-0 text-ink-muted mt-0.5" />
               <span>
-                <strong>Name Notice:</strong> Account name differs from your SafeSwap profile ({profile?.display_name}). Payouts to third-party accounts may require manual AML verification.
+                <strong>Name Notice:</strong> Account name differs from your SAFU profile ({profile?.display_name}). Payouts to third-party accounts require manual AML verification.
               </span>
             </div>
           )}

@@ -5,6 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 
 export default defineConfig({
+  envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
   plugins: [
     react(),
     tailwindcss(),
@@ -13,9 +14,9 @@ export default defineConfig({
       injectRegister: 'auto',
       includeAssets: ['favicon.svg', 'icons/*.svg'],
       manifest: {
-        name: 'SafeSwap - Escrow & Middleman',
-        short_name: 'SafeSwap',
-        description: 'Safe, regulated escrow transactions between buyers and sellers.',
+        name: 'SAFU — Escrow & Hardware Verification',
+        short_name: 'SAFU',
+        description: 'Secure Asset Fund for Users — protected peer-to-peer escrow and hardware verification.',
         theme_color: '#1F2A14',
         background_color: '#FFFFE8',
         display: 'standalone',
@@ -76,7 +77,7 @@ export default defineConfig({
               request.destination === 'image',
             handler: 'StaleWhileRevalidate',
             options: {
-              cacheName: 'safeswap-assets',
+              cacheName: 'safu-assets',
               expiration: {
                 maxEntries: 60,
                 maxAgeSeconds: 30 * 24 * 60 * 60, // 30 days

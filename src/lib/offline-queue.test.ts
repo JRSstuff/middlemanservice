@@ -6,7 +6,7 @@ import {
   offlineDb,
 } from './offline-queue';
 
-describe('SafeSwap Offline Mutation Queue', () => {
+describe('SAFU Offline Mutation Queue', () => {
   beforeEach(async () => {
     await offlineDb.mutations.clear();
   });
@@ -14,8 +14,8 @@ describe('SafeSwap Offline Mutation Queue', () => {
   it('enqueues safe offline actions (drafts, notes)', async () => {
     const id = await enqueueOfflineMutation(
       'ADD_NOTE',
-      { note: 'Inspected package at warehouse.' },
-      'deal-123'
+      { note: 'Inspected laptop parcel at LBC branch.' },
+      'deal-123',
     );
     expect(id).toBeDefined();
 
@@ -29,13 +29,13 @@ describe('SafeSwap Offline Mutation Queue', () => {
   it('processes queued mutations on sync and removes successfully processed items', async () => {
     await enqueueOfflineMutation(
       'DRAFT_DELIVERY_PROOF',
-      { trackingNumber: 'TRK-9901' },
-      'deal-456'
+      { trackingNumber: 'LBC-CDO-7845120' },
+      'deal-456',
     );
 
-    const mockSyncHandler = async (item: any) => {
-      expect(item.payload.trackingNumber).toBe('TRK-9901');
-      return true; // success
+    const mockSyncHandler = async (item: { payload: Record<string, unknown> }) => {
+      expect(item.payload.trackingNumber).toBe('LBC-CDO-7845120');
+      return true;
     };
 
     const result = await processOfflineQueue(mockSyncHandler);
@@ -50,12 +50,10 @@ describe('SafeSwap Offline Mutation Queue', () => {
     await enqueueOfflineMutation(
       'SEND_DISPUTE_MESSAGE',
       { message: 'Cannot reach seller' },
-      'deal-789'
+      'deal-789',
     );
 
-    const failingSyncHandler = async () => {
-      return false; // failure
-    };
+    const failingSyncHandler = async () => false;
 
     const result = await processOfflineQueue(failingSyncHandler);
     expect(result.processed).toBe(0);

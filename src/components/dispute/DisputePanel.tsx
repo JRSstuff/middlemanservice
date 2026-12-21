@@ -203,7 +203,7 @@ export const DisputePanel: React.FC<DisputePanelProps> = ({ deal, role }) => {
           </p>
           <PriceBreakdown priceMinor={price} currency={cur} pct={n.agreedPct} />
           <p className="text-xs text-ink-muted">
-            SafeSwap staff will refund the buyer and pay out the seller. Funds stay frozen until then.
+            SAFU staff will refund the buyer and pay out the seller. Funds stay frozen until then.
           </p>
         </div>
       )}
@@ -235,7 +235,7 @@ export const DisputePanel: React.FC<DisputePanelProps> = ({ deal, role }) => {
             open={confirm === 'staff'}
             onOpenChange={(o) => !o && setConfirm(null)}
             title="Send this case to staff?"
-            description="SafeSwap staff will review the case and make the final decision. Negotiation stops."
+            description="SAFU staff will review the case and make the final decision. Negotiation stops."
             confirmLabel="Send to staff"
             variant="danger"
             isLoading={escalate.isPending}

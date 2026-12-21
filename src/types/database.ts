@@ -1,6 +1,6 @@
 /**
- * SafeSwap Database Types
- * Generated from Supabase Schema Migrations (including Manual QR Ph & Staff Console)
+ * SAFU (Secure Asset Fund for Users) Database Types
+ * Aligned with supabase/safu_complete_schema.sql
  */
 
 export type Json =
@@ -30,11 +30,28 @@ export type UserRole = 'buyer' | 'seller' | 'staff' | 'admin';
 
 export type ProofType = 'photo' | 'file' | 'tracking_number' | 'notes';
 
+export type VideoKind =
+  | 'seller_proof'
+  | 'packing'
+  | 'unboxing'
+  | 'return'
+  | 'buyer_inspection';
+
 export type DisputeStatus =
   | 'open'
+  | 'negotiating'
+  | 'awaiting_staff'
   | 'under_review'
   | 'resolved_buyer'
-  | 'resolved_seller';
+  | 'resolved_seller'
+  | 'resolved';
+
+export type ReviewOutcome =
+  | 'discount'
+  | 'reject_claim'
+  | 'return_ordered'
+  | 'full_refund'
+  | 'restocking_settlement';
 
 export interface Database {
   public: {
@@ -47,6 +64,7 @@ export interface Database {
           avatar_url: string | null;
           phone: string | null;
           role: UserRole;
+          age_verified_at?: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -57,6 +75,7 @@ export interface Database {
           avatar_url?: string | null;
           phone?: string | null;
           role?: UserRole;
+          age_verified_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -67,31 +86,119 @@ export interface Database {
           avatar_url?: string | null;
           phone?: string | null;
           role?: UserRole;
+          age_verified_at?: string | null;
+          updated_at?: string;
+        };
+      };
+      safu_settings: {
+        Row: {
+          id: boolean;
+          service_fee_bps: number;
+          discount_cap_bps: number;
+          minor_credit_cap_bps: number;
+          unbox_window_hours: number;
+          warranty_window_days: number;
+          updated_at: string;
+        };
+        Insert: {
+          id?: boolean;
+          service_fee_bps?: number;
+          discount_cap_bps?: number;
+          minor_credit_cap_bps?: number;
+          unbox_window_hours?: number;
+          warranty_window_days?: number;
+          updated_at?: string;
+        };
+        Update: {
+          discount_cap_bps?: number;
+          minor_credit_cap_bps?: number;
+          updated_at?: string;
+        };
+      };
+      listings: {
+        Row: {
+          id: string;
+          seller_id: string;
+          title: string;
+          brand: string;
+          model: string;
+          condition: 'new' | 'like_new' | 'used';
+          description: string | null;
+          price_centavos: number;
+          price_currency: string;
+          serial_number: string | null;
+          disclosure: string | null;
+          status: 'draft' | 'pending_review' | 'active' | 'sold' | 'withdrawn' | 'rejected';
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          seller_id: string;
+          title: string;
+          brand: string;
+          model?: string;
+          condition?: 'new' | 'like_new' | 'used';
+          description?: string | null;
+          price_centavos: number;
+          price_currency?: string;
+          serial_number?: string | null;
+          disclosure?: string | null;
+          status?: 'draft' | 'pending_review' | 'active' | 'sold' | 'withdrawn' | 'rejected';
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          title?: string;
+          brand?: string;
+          model?: string;
+          condition?: 'new' | 'like_new' | 'used';
+          description?: string | null;
+          price_centavos?: number;
+          serial_number?: string | null;
+          disclosure?: string | null;
+          status?: 'draft' | 'pending_review' | 'active' | 'sold' | 'withdrawn' | 'rejected';
           updated_at?: string;
         };
       };
       deals: {
         Row: {
           id: string;
+          listing_id?: string | null;
           buyer_id: string;
           seller_id: string;
           title: string;
           description: string | null;
           terms: string;
           status: DealStatus;
-          price_amount: number; // minor units (e.g. centavos)
+          price_amount: number; // integer centavos
           price_currency: string;
-          service_fee_amount: number;
+          service_fee_amount: number; // integer centavos (locked 2.5%)
+          insured?: boolean;
           payment_provider_ref: string | null;
           payment_session_id: string | null;
+          payment_ref?: string | null;
+          payout_ref?: string | null;
+          waybill_number?: string | null;
+          waybill_uploaded_at?: string | null;
           expires_at: string | null;
+          paid_at?: string | null;
+          ship_by_at?: string | null;
           delivered_at: string | null;
+          received_at?: string | null;
+          hardware_warranty_eligible?: boolean;
+          unbox_by_at?: string | null;
+          warranty_ends_at?: string | null;
           confirmed_at: string | null;
+          buyer_refund_centavos?: number | null;
+          seller_release_centavos?: number | null;
+          closed_at?: string | null;
           created_at: string;
           updated_at: string;
         };
         Insert: {
           id?: string;
+          listing_id?: string | null;
           buyer_id: string;
           seller_id: string;
           title: string;
@@ -101,16 +208,31 @@ export interface Database {
           price_amount: number;
           price_currency?: string;
           service_fee_amount?: number;
+          insured?: boolean;
           payment_provider_ref?: string | null;
           payment_session_id?: string | null;
+          payment_ref?: string | null;
+          payout_ref?: string | null;
+          waybill_number?: string | null;
+          waybill_uploaded_at?: string | null;
           expires_at?: string | null;
+          paid_at?: string | null;
+          ship_by_at?: string | null;
           delivered_at?: string | null;
+          received_at?: string | null;
+          hardware_warranty_eligible?: boolean;
+          unbox_by_at?: string | null;
+          warranty_ends_at?: string | null;
           confirmed_at?: string | null;
+          buyer_refund_centavos?: number | null;
+          seller_release_centavos?: number | null;
+          closed_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };
         Update: {
           id?: string;
+          listing_id?: string | null;
           buyer_id?: string;
           seller_id?: string;
           title?: string;
@@ -120,11 +242,25 @@ export interface Database {
           price_amount?: number;
           price_currency?: string;
           service_fee_amount?: number;
+          insured?: boolean;
           payment_provider_ref?: string | null;
           payment_session_id?: string | null;
+          payment_ref?: string | null;
+          payout_ref?: string | null;
+          waybill_number?: string | null;
+          waybill_uploaded_at?: string | null;
           expires_at?: string | null;
+          paid_at?: string | null;
+          ship_by_at?: string | null;
           delivered_at?: string | null;
+          received_at?: string | null;
+          hardware_warranty_eligible?: boolean;
+          unbox_by_at?: string | null;
+          warranty_ends_at?: string | null;
           confirmed_at?: string | null;
+          buyer_refund_centavos?: number | null;
+          seller_release_centavos?: number | null;
+          closed_at?: string | null;
           updated_at?: string;
         };
       };
@@ -281,20 +417,6 @@ export interface Database {
           note?: string | null;
         };
       };
-      audit_log: {
-        Row: {
-          id: string;
-          deal_id: string;
-          actor_id: string | null;
-          from_status: DealStatus | null;
-          to_status: DealStatus;
-          reason: string | null;
-          metadata: Json;
-          created_at: string;
-        };
-        Insert: never;
-        Update: never;
-      };
       delivery_proofs: {
         Row: {
           id: string;
@@ -326,12 +448,76 @@ export interface Database {
           notes?: string | null;
         };
       };
+      videos: {
+        Row: {
+          id: string;
+          deal_id: string;
+          uploader_id: string;
+          kind: VideoKind;
+          storage_path: string;
+          mime_type: 'video/mp4' | 'video/webm';
+          size_bytes: number;
+          fingerprint_sha256: string;
+          challenge_code: string | null;
+          code_issued_at: string | null;
+          uploaded_at: string;
+          deleted_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          deal_id: string;
+          uploader_id: string;
+          kind: VideoKind;
+          storage_path: string;
+          mime_type: 'video/mp4' | 'video/webm';
+          size_bytes: number;
+          fingerprint_sha256: string;
+          challenge_code?: string | null;
+          code_issued_at?: string | null;
+          uploaded_at?: string;
+          deleted_at?: string | null;
+        };
+        Update: {
+          deleted_at?: string | null;
+        };
+      };
+      video_challenges: {
+        Row: {
+          id: string;
+          deal_id: string;
+          user_id: string;
+          code: string;
+          issued_at: string;
+          expires_at: string;
+          consumed_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          deal_id: string;
+          user_id: string;
+          code: string;
+          issued_at?: string;
+          expires_at?: string;
+          consumed_at?: string | null;
+        };
+        Update: {
+          consumed_at?: string | null;
+        };
+      };
       disputes: {
         Row: {
           id: string;
           deal_id: string;
           raised_by: string;
+          issue_type?: string;
           reason: string;
+          report_day?: number;
+          buyer_offer_bps?: number | null;
+          seller_counter_bps?: number | null;
+          agreed_bps?: number | null;
+          negotiation_status?: string;
+          escalation_reason?: string | null;
+          respond_by?: string | null;
           status: DisputeStatus;
           resolution_notes: string | null;
           resolved_by: string | null;
@@ -342,7 +528,15 @@ export interface Database {
           id?: string;
           deal_id: string;
           raised_by: string;
+          issue_type?: string;
           reason: string;
+          report_day?: number;
+          buyer_offer_bps?: number | null;
+          seller_counter_bps?: number | null;
+          agreed_bps?: number | null;
+          negotiation_status?: string;
+          escalation_reason?: string | null;
+          respond_by?: string | null;
           status?: DisputeStatus;
           resolution_notes?: string | null;
           resolved_by?: string | null;
@@ -350,32 +544,50 @@ export interface Database {
           resolved_at?: string | null;
         };
         Update: {
-          id?: string;
           status?: DisputeStatus;
+          buyer_offer_bps?: number | null;
+          seller_counter_bps?: number | null;
+          agreed_bps?: number | null;
+          negotiation_status?: string;
+          escalation_reason?: string | null;
+          respond_by?: string | null;
           resolution_notes?: string | null;
           resolved_by?: string | null;
           resolved_at?: string | null;
         };
       };
-      dispute_evidence: {
+      dispute_reviews: {
         Row: {
           id: string;
           dispute_id: string;
-          uploaded_by: string;
-          file_path: string;
-          description: string | null;
-          created_at: string;
+          proposed_by: string;
+          proposed_outcome: ReviewOutcome;
+          proposed_discount_bps: number | null;
+          proposed_minor_cosmetic: boolean;
+          proposed_notes: string | null;
+          proposed_at: string;
+          approved_by: string | null;
+          approval_decision: 'approved' | 'rejected' | null;
+          approved_at: string | null;
+          approval_notes: string | null;
+          applied_at: string | null;
         };
         Insert: {
           id?: string;
           dispute_id: string;
-          uploaded_by: string;
-          file_path: string;
-          description?: string | null;
-          created_at?: string;
+          proposed_by: string;
+          proposed_outcome: ReviewOutcome;
+          proposed_discount_bps?: number | null;
+          proposed_minor_cosmetic?: boolean;
+          proposed_notes?: string | null;
+          proposed_at?: string;
         };
         Update: {
-          description?: string | null;
+          approved_by?: string | null;
+          approval_decision?: 'approved' | 'rejected' | null;
+          approved_at?: string | null;
+          approval_notes?: string | null;
+          applied_at?: string | null;
         };
       };
       notifications: {
@@ -414,6 +626,36 @@ export interface Database {
           p_metadata?: Json;
         };
         Returns: Json;
+      };
+      confirm_deal_receipt: {
+        Args: {
+          p_deal_id: string;
+          p_verified_at?: string | null;
+          p_verification_note?: string | null;
+        };
+        Returns: string;
+      };
+      propose_review: {
+        Args: {
+          p_dispute_id: string;
+          p_outcome: ReviewOutcome;
+          p_discount_bps?: number | null;
+          p_minor_cosmetic?: boolean;
+          p_notes?: string | null;
+        };
+        Returns: string;
+      };
+      approve_review: {
+        Args: {
+          p_review_id: string;
+          p_approve: boolean;
+          p_notes?: string | null;
+        };
+        Returns: void;
+      };
+      auto_release_expired_deals: {
+        Args: Record<string, never>;
+        Returns: number;
       };
     };
   };

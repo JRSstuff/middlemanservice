@@ -3,8 +3,15 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Button, Input, Card, showToast } from '@/components/ui';
-import { useAuth } from '@/hooks/useAuth';
-import { ShieldCheck, EnvelopeSimple, Lock, UserCircle, Handshake, CheckCircle } from '@phosphor-icons/react';
+import { useAuth, type DemoPersona } from '@/hooks/useAuth';
+import {
+  ShieldCheck,
+  EnvelopeSimple,
+  Lock,
+  UserCircle,
+  Handshake,
+  Scales,
+} from '@phosphor-icons/react';
 
 const passwordSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -27,7 +34,7 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
 
   const passwordForm = useForm<PasswordFormValues>({
     resolver: zodResolver(passwordSchema),
-    defaultValues: { email: 'buyer@safeswap.dev', password: 'password123' },
+    defaultValues: { email: 'buyer@safu.dev', password: 'password123' },
   });
 
   const signUpForm = useForm<SignUpFormValues>({
@@ -35,9 +42,9 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
     defaultValues: { email: '', password: '', displayName: '', role: 'buyer' },
   });
 
-  const handleDemoSelect = (role: 'buyer' | 'seller' | 'staff') => {
-    const demo = signInAsDemo(role);
-    showToast.success('Logged in as ' + demo.profile.display_name, `Active role: ${role.toUpperCase()}`);
+  const handleDemoSelect = (persona: DemoPersona) => {
+    const demo = signInAsDemo(persona);
+    showToast.success(`Signed in as ${demo.profile.display_name}`, `Active role: ${demo.profile.role.toUpperCase()}`);
     onSuccess?.();
   };
 
@@ -54,7 +61,7 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
   const handleSignUpSubmit = async (values: SignUpFormValues) => {
     try {
       await signUp(values.email, values.password, values.displayName, values.role);
-      showToast.success('Account Created', `Welcome to SafeSwap, ${values.displayName}!`);
+      showToast.success('Account Created', `Welcome to SAFU, ${values.displayName}!`);
       onSuccess?.();
     } catch (err: any) {
       showToast.error('Registration failed', err.message || 'Could not register account.');
@@ -64,19 +71,18 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
   return (
     <Card padding="lg" className="w-full max-w-md mx-auto shadow-md">
       <Card.Header>
-        <div className="flex items-center gap-2">
-          <span className="p-1.5 bg-green rounded text-ink">
+        <div className="flex items-center gap-2.5">
+          <span className="p-1.5 bg-green rounded text-ink border border-ink/10">
             <ShieldCheck size={22} weight="duotone" />
           </span>
           <div>
-            <h2 className="text-lg font-bold text-ink">Access SafeSwap</h2>
-            <p className="text-xs text-ink-muted">Escrow Platform Simulation Prototype</p>
+            <h2 className="text-lg font-bold text-ink">Access SAFU</h2>
+            <p className="text-xs text-ink-muted">Escrow &amp; Hardware Verification (2.5% Fee)</p>
           </div>
         </div>
       </Card.Header>
 
       <Card.Body className="space-y-4">
-        {/* Tab Switchers */}
         <div className="grid grid-cols-3 gap-1 p-1 bg-cream border border-border rounded-md">
           <button
             type="button"
@@ -107,66 +113,79 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
           </button>
         </div>
 
-        {/* Tab 1: Instant 1-Click Demo Login */}
         {tab === 'demo' && (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <p className="text-xs text-ink-muted">
-              Select an official simulation persona. No email or password needed:
+              Switch instantly between the 4 official SAFU personas to test the full 8-stage and Four-Eyes flow:
             </p>
 
             <button
               type="button"
               onClick={() => handleDemoSelect('buyer')}
-              className="w-full p-3 text-left border border-border rounded-md bg-white hover:bg-hover active:bg-pressed transition-colors flex items-center justify-between"
+              className="w-full p-3 text-left border border-border rounded-md bg-white hover:bg-hover active:bg-pressed transition-colors flex items-center justify-between focus-ring"
             >
               <div>
                 <p className="text-sm font-bold text-ink">Buyer Alex</p>
-                <p className="text-xs text-ink-muted font-mono">buyer@safeswap.dev</p>
+                <p className="text-xs text-ink-muted font-mono">buyer@safu.dev</p>
                 <span className="inline-block mt-1 text-[10px] font-semibold bg-lime text-ink px-1.5 py-0.5 rounded">
-                  Funds deals & confirms receipt
+                  Deposits QR Ph, unboxes &amp; approves payout
                 </span>
               </div>
-              <Handshake size={24} className="text-ink-muted" />
+              <Handshake size={24} className="text-ink-muted shrink-0" />
             </button>
 
             <button
               type="button"
               onClick={() => handleDemoSelect('seller')}
-              className="w-full p-3 text-left border border-border rounded-md bg-white hover:bg-hover active:bg-pressed transition-colors flex items-center justify-between"
+              className="w-full p-3 text-left border border-border rounded-md bg-white hover:bg-hover active:bg-pressed transition-colors flex items-center justify-between focus-ring"
             >
               <div>
                 <p className="text-sm font-bold text-ink">Seller Maria</p>
-                <p className="text-xs text-ink-muted font-mono">seller@safeswap.dev</p>
+                <p className="text-xs text-ink-muted font-mono">seller@safu.dev</p>
                 <span className="inline-block mt-1 text-[10px] font-semibold bg-cream border border-border text-ink px-1.5 py-0.5 rounded">
-                  Uploads delivery proof & receives payouts
+                  Lists devices, records proof video &amp; ships
                 </span>
               </div>
-              <UserCircle size={24} className="text-ink-muted" />
+              <UserCircle size={24} className="text-ink-muted shrink-0" />
             </button>
 
             <button
               type="button"
-              onClick={() => handleDemoSelect('staff')}
-              className="w-full p-3 text-left border border-border rounded-md bg-white hover:bg-hover active:bg-pressed transition-colors flex items-center justify-between"
+              onClick={() => handleDemoSelect('staffA')}
+              className="w-full p-3 text-left border border-border rounded-md bg-white hover:bg-hover active:bg-pressed transition-colors flex items-center justify-between focus-ring"
             >
               <div>
-                <p className="text-sm font-bold text-ink">Staff Escrow Specialist</p>
-                <p className="text-xs text-ink-muted font-mono">staff@safeswap.dev</p>
-                <span className="inline-block mt-1 text-[10px] font-semibold bg-ink text-white px-1.5 py-0.5 rounded">
-                  Verifies QR Ph deposits & releases payouts
+                <p className="text-sm font-bold text-ink">Staff Officer A</p>
+                <p className="text-xs text-ink-muted font-mono">staff-a@safu.dev</p>
+                <span className="inline-block mt-1 text-[10px] font-semibold bg-ink text-cream px-1.5 py-0.5 rounded">
+                  Deposit Verifier &amp; Dispute Proposer
                 </span>
               </div>
-              <ShieldCheck size={24} className="text-ink" />
+              <ShieldCheck size={24} className="text-ink shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDemoSelect('staffB')}
+              className="w-full p-3 text-left border border-border rounded-md bg-white hover:bg-hover active:bg-pressed transition-colors flex items-center justify-between focus-ring"
+            >
+              <div>
+                <p className="text-sm font-bold text-ink">Staff Officer B</p>
+                <p className="text-xs text-ink-muted font-mono">staff-b@safu.dev</p>
+                <span className="inline-block mt-1 text-[10px] font-semibold bg-green text-ink px-1.5 py-0.5 rounded">
+                  Four-Eyes Payout &amp; Dispute Approver
+                </span>
+              </div>
+              <Scales size={24} className="text-ink shrink-0" />
             </button>
           </div>
         )}
 
-        {/* Tab 2: Password Sign In */}
         {tab === 'password' && (
           <form onSubmit={passwordForm.handleSubmit(handlePasswordSubmit)} className="space-y-4">
             <Input
               label="Email Address"
-              placeholder="e.g. test@gmail.com"
+              placeholder="e.g. buyer@safu.dev"
               type="email"
               autoComplete="email"
               leftIcon={<EnvelopeSimple size={18} className="text-ink-muted" />}
@@ -188,11 +207,10 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
           </form>
         )}
 
-        {/* Tab 3: Sign Up (Direct Registration, No Email Verification) */}
         {tab === 'signup' && (
           <form onSubmit={signUpForm.handleSubmit(handleSignUpSubmit)} className="space-y-3">
             <Input
-              label="Full Name or Business Name"
+              label="Full Name or Store Name"
               placeholder="e.g. Juan dela Cruz"
               leftIcon={<UserCircle size={18} className="text-ink-muted" />}
               error={signUpForm.formState.errors.displayName?.message}
@@ -200,7 +218,7 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
             />
             <Input
               label="Email Address"
-              placeholder="e.g. test@gmail.com"
+              placeholder="e.g. juan@email.com"
               type="email"
               autoComplete="email"
               leftIcon={<EnvelopeSimple size={18} className="text-ink-muted" />}
@@ -223,27 +241,18 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="flex items-center gap-2 p-2 border border-border rounded-md bg-white cursor-pointer hover:bg-hover text-xs font-medium">
-                  <input
-                    type="radio"
-                    value="buyer"
-                    defaultChecked
-                    {...signUpForm.register('role')}
-                  />
+                  <input type="radio" value="buyer" defaultChecked {...signUpForm.register('role')} />
                   <span>Buyer</span>
                 </label>
                 <label className="flex items-center gap-2 p-2 border border-border rounded-md bg-white cursor-pointer hover:bg-hover text-xs font-medium">
-                  <input
-                    type="radio"
-                    value="seller"
-                    {...signUpForm.register('role')}
-                  />
+                  <input type="radio" value="seller" {...signUpForm.register('role')} />
                   <span>Seller</span>
                 </label>
               </div>
             </div>
 
             <Button type="submit" variant="primary" fullWidth isLoading={isLoading} className="mt-2">
-              Create SafeSwap Account (Instant)
+              Create SAFU Account
             </Button>
           </form>
         )}
@@ -251,7 +260,7 @@ export const SignInForm: React.FC<{ onSuccess?: () => void }> = ({ onSuccess }) 
 
       <Card.Footer className="text-center justify-center">
         <p className="text-xs text-ink-muted">
-          Local prototype mode — no email confirmation required.
+          SAFU local-first demo mode — switch personas anytime in the header.
         </p>
       </Card.Footer>
     </Card>

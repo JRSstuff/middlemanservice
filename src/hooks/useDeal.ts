@@ -1,89 +1,61 @@
+import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/hooks/useAuth';
-import { FALLBACK_DEALS, type DealWithParticipants } from '@/hooks/useDeals';
-import type { Database, DealStatus } from '@/types/database';
+import {
+  confirmReceiptInStore,
+  getDealFromStore,
+  getSafuSnapshot,
+  hasActiveSupabaseSession,
+  isDemoUserId,
+  subscribeSafuStore,
+  transitionDealInStore,
+  type DealWithParticipants,
+  type DeliveryProofRow,
+  type PaymentRow,
+  type StoredVideoEvidence,
+  type TimelineRow,
+} from '@/lib/safu-store';
+import { isDemoMode, supabase } from '@/lib/supabase';
+import type { DealStatus } from '@/types/database';
 
-export type TimelineRow = Database['public']['Tables']['deal_timeline']['Row'];
-export type DeliveryProofRow = Database['public']['Tables']['delivery_proofs']['Row'];
+export type { TimelineRow, DeliveryProofRow, PaymentRow, StoredVideoEvidence };
 
 export interface DealDetailData extends DealWithParticipants {
   timeline: TimelineRow[];
   deliveryProofs: DeliveryProofRow[];
+  payments?: PaymentRow[];
+  videos?: StoredVideoEvidence[];
 }
 
-export const FALLBACK_TIMELINES: Record<string, TimelineRow[]> = {
-  '11111111-1111-1111-1111-111111111111': [
-    {
-      id: 't-1',
-      deal_id: '11111111-1111-1111-1111-111111111111',
-      actor_id: '00000000-0000-0000-0000-000000000002',
-      from_status: null,
-      to_status: 'CREATED',
-      action: 'Deal Created',
-      note: 'Seller Maria initiated transaction terms',
-      created_at: new Date(Date.now() - 3600 * 1000).toISOString(),
-    },
-    {
-      id: 't-2',
-      deal_id: '11111111-1111-1111-1111-111111111111',
-      actor_id: '00000000-0000-0000-0000-000000000001',
-      from_status: 'CREATED',
-      to_status: 'FUNDED',
-      action: 'Buyer Funded Escrow',
-      note: 'Payment session completed via mock escrow partner',
-      created_at: new Date(Date.now() - 2400 * 1000).toISOString(),
-    },
-    {
-      id: 't-3',
-      deal_id: '11111111-1111-1111-1111-111111111111',
-      actor_id: null,
-      from_status: 'FUNDED',
-      to_status: 'HELD',
-      action: 'Funds Protected in Escrow Vault',
-      note: 'Partner verified funds hold. Seller CANNOT withdraw.',
-      created_at: new Date(Date.now() - 1800 * 1000).toISOString(),
-    },
-  ],
-  '22222222-2222-2222-2222-222222222222': [
-    {
-      id: 't-20',
-      deal_id: '22222222-2222-2222-2222-222222222222',
-      actor_id: '00000000-0000-0000-0000-000000000001',
-      from_status: null,
-      to_status: 'CREATED',
-      action: 'Deal Created',
-      note: 'Created for Rolex inspection',
-      created_at: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 't-21',
-      deal_id: '22222222-2222-2222-2222-222222222222',
-      actor_id: null,
-      from_status: 'CREATED',
-      to_status: 'HELD',
-      action: 'Funds Protected',
-      note: 'Escrow partner hold verified',
-      created_at: new Date(Date.now() - 20 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 't-22',
-      deal_id: '22222222-2222-2222-2222-222222222222',
-      actor_id: '00000000-0000-0000-0000-000000000002',
-      from_status: 'HELD',
-      to_status: 'DELIVERED',
-      action: 'Item Dispatched via Air21',
-      note: 'Air21 Armored tracking: #AR-99321',
-      created_at: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
-    },
-  ],
-};
+export const FALLBACK_TIMELINES: Record<string, TimelineRow[]> = getSafuSnapshot().timelines;
 
 export function useDeal(id?: string) {
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (!id) return;
+    return subscribeSafuStore(() => {
+      queryClient.invalidateQueries({ queryKey: ['deal', id] });
+    });
+  }, [id, queryClient]);
+
   return useQuery({
     queryKey: ['deal', id],
     queryFn: async (): Promise<DealDetailData> => {
       if (!id) throw new Error('Deal ID required');
+
+      const local = getDealFromStore(id);
+      if (local) {
+        return {
+          ...local.deal,
+          timeline: local.timeline,
+          deliveryProofs: local.deliveryProofs,
+          payments: local.payments,
+          videos: local.videos,
+        };
+      }
+      if (isDemoMode || !(await hasActiveSupabaseSession())) {
+        throw new Error('Deal not found');
+      }
 
       try {
         const { data: deal, error } = await supabase
@@ -97,14 +69,6 @@ export function useDeal(id?: string) {
           .single();
 
         if (error || !deal) {
-          const fallback = FALLBACK_DEALS.find((d) => d.id === id);
-          if (fallback) {
-            return {
-              ...fallback,
-              timeline: FALLBACK_TIMELINES[id] || [],
-              deliveryProofs: [],
-            };
-          }
           throw new Error('Deal not found');
         }
 
@@ -122,24 +86,26 @@ export function useDeal(id?: string) {
         ]);
 
         return {
-          ...(deal as any),
-          timeline: timeline || [],
-          deliveryProofs: deliveryProofs || [],
+          ...(deal as unknown as DealWithParticipants),
+          timeline: (timeline as TimelineRow[]) || [],
+          deliveryProofs: (deliveryProofs as DeliveryProofRow[]) || [],
         };
-      } catch (err: any) {
-        const fallback = FALLBACK_DEALS.find((d) => d.id === id);
-        if (fallback) {
+      } catch (err) {
+        const retryLocal = getDealFromStore(id);
+        if (retryLocal) {
           return {
-            ...fallback,
-            timeline: FALLBACK_TIMELINES[id] || [],
-            deliveryProofs: [],
+            ...retryLocal.deal,
+            timeline: retryLocal.timeline,
+            deliveryProofs: retryLocal.deliveryProofs,
+            payments: retryLocal.payments,
+            videos: retryLocal.videos,
           };
         }
         throw err;
       }
     },
     enabled: Boolean(id),
-    staleTime: 1000 * 60,
+    staleTime: 0,
   });
 }
 
@@ -151,21 +117,50 @@ export function useTransitionDeal(dealId: string) {
       targetStatus,
       action,
       note,
+      actorId,
       metadata = {},
     }: {
       targetStatus: DealStatus;
       action: string;
       note?: string;
-      metadata?: any;
+      actorId?: string | null;
+      metadata?: Record<string, any>;
     }) => {
-      // 1. Enforce online connection for money actions
       if (['FUNDED', 'CONFIRMED', 'REFUNDED'].includes(targetStatus)) {
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           throw new Error('Active internet connection required for escrow money actions.');
         }
       }
 
-      // 2. Call Postgres SECURITY DEFINER function
+      // Persist immediately in unified SAFU store (fixes BUG-06, BUG-07, DEF-03, DEF-06)
+      const localExisting = getDealFromStore(dealId);
+      if (localExisting || isDemoMode) {
+        const updatedDeal = transitionDealInStore({
+          dealId,
+          targetStatus,
+          action,
+          actorId: actorId ?? null,
+          note: note ?? null,
+          metadata,
+        });
+
+        // Best-effort Supabase sync ONLY when a real authenticated Supabase session exists
+        if (!isDemoMode && !isDemoUserId(actorId)) {
+          void hasActiveSupabaseSession().then((hasSession) => {
+            if (!hasSession) return;
+            return (supabase.rpc as any)('transition_deal', {
+              p_deal_id: dealId,
+              p_target_status: targetStatus,
+              p_action: action,
+              p_note: note || null,
+              p_metadata: metadata,
+            }).then(() => undefined, () => undefined);
+          });
+        }
+
+        return { success: true, deal: updatedDeal };
+      }
+
       const { data, error } = await (supabase.rpc as any)('transition_deal', {
         p_deal_id: dealId,
         p_target_status: targetStatus,
@@ -175,32 +170,36 @@ export function useTransitionDeal(dealId: string) {
       });
 
       if (error) {
-        // Fallback for mock/local execution if Supabase RPC not deployed to remote instance yet
-        const existing = FALLBACK_DEALS.find((d) => d.id === dealId);
-        if (existing) {
-          existing.status = targetStatus;
-          if (targetStatus === 'DELIVERED') existing.delivered_at = new Date().toISOString();
-          if (targetStatus === 'CONFIRMED') existing.confirmed_at = new Date().toISOString();
-
-          const timeline = FALLBACK_TIMELINES[dealId] || [];
-          timeline.push({
-            id: `t-${Date.now()}`,
-            deal_id: dealId,
-            actor_id: null,
-            from_status: existing.status,
-            to_status: targetStatus,
-            action,
-            note: note || null,
-            created_at: new Date().toISOString(),
-          });
-          FALLBACK_TIMELINES[dealId] = timeline;
-
-          return { success: true, deal: existing };
-        }
         throw new Error(error.message || 'Failed to update deal status');
       }
 
       return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['deal', dealId] });
+      queryClient.invalidateQueries({ queryKey: ['deals'] });
+      queryClient.invalidateQueries({ queryKey: ['pending-deposits'] });
+    },
+  });
+}
+
+export function useConfirmReceipt(dealId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ actorId, note }: { actorId: string; note?: string }) => {
+      const updated = confirmReceiptInStore({ dealId, actorId, note });
+      if (!isDemoMode && !isDemoUserId(actorId)) {
+        void hasActiveSupabaseSession().then((hasSession) => {
+          if (!hasSession) return;
+          return (supabase.rpc as any)('confirm_deal_receipt', {
+            p_deal_id: dealId,
+            p_verified_at: null,
+            p_verification_note: note || null,
+          }).then(() => undefined, () => undefined);
+        });
+      }
+      return updated;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['deal', dealId] });

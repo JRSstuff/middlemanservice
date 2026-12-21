@@ -9,6 +9,7 @@ import {
   openNegotiation,
 } from '@/lib/dispute-negotiation-api';
 import { ISSUE_TYPE_LABELS, isExpired } from '@/lib/dispute-rules';
+import { subscribeSafuStore } from '@/lib/safu-store';
 import type {
   DisputeNegotiation,
   EscalationReason,
@@ -21,11 +22,18 @@ export function useDisputeNegotiation(dealId?: string) {
   const transition = useTransitionDeal(dealId ?? '');
   const key = ['dispute-negotiation', dealId];
 
+  useEffect(() => {
+    if (!dealId) return;
+    return subscribeSafuStore(() => {
+      queryClient.invalidateQueries({ queryKey: ['dispute-negotiation', dealId] });
+    });
+  }, [dealId, queryClient]);
+
   const query = useQuery({
     queryKey: key,
     queryFn: () => fetchNegotiation(dealId as string),
     enabled: Boolean(dealId),
-    staleTime: 15_000,
+    staleTime: 0,
     refetchInterval: 30_000,
   });
 
@@ -48,6 +56,7 @@ export function useDisputeNegotiation(dealId?: string) {
       await transition.mutateAsync({
         targetStatus: 'DISPUTED',
         action: 'Buyer Reported an Issue',
+        actorId: input.userId,
         note: `${ISSUE_TYPE_LABELS[input.issueType]}. Buyer asked for a ${input.discountPct}% discount.`,
         metadata: { issueType: input.issueType, discountPct: input.discountPct },
       });

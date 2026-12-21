@@ -70,7 +70,7 @@ export const ReportIssueDialog: React.FC<ReportIssueDialogProps> = ({ deal, open
           <Dialog.Title>Report an issue</Dialog.Title>
         </Dialog.Header>
         <Dialog.Description>
-          Tell the seller what is wrong and offer a discount to keep the item. If you cannot agree, SafeSwap staff
+          Tell the seller what is wrong and offer a 1%–20% discount to keep the item. If you cannot agree, SAFU staff
           step in.
         </Dialog.Description>
 

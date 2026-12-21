@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { canTransition, getAvailableTransitions, STATUS_META } from './state-machine';
+import {
+  canTransition,
+  getAvailableTransitions,
+  isAutoReleaseEligible,
+  isTerminalStatus,
+  STATUS_META,
+} from './state-machine';
 
-describe('SafeSwap Manual QR Ph State Machine', () => {
+describe('SAFU Manual QR Ph State Machine', () => {
   it('allows buyer to submit payment proof for a newly created deal', () => {
     expect(canTransition('CREATED', 'PAYMENT_SUBMITTED', 'buyer')).toBe(true);
     expect(canTransition('CREATED', 'PAYMENT_SUBMITTED', 'seller')).toBe(false);
@@ -49,6 +55,11 @@ describe('SafeSwap Manual QR Ph State Machine', () => {
   });
 
   it('treats RELEASED, CANCELLED, and REFUNDED as terminal states', () => {
+    expect(isTerminalStatus('RELEASED')).toBe(true);
+    expect(isTerminalStatus('CANCELLED')).toBe(true);
+    expect(isTerminalStatus('REFUNDED')).toBe(true);
+    expect(isTerminalStatus('DELIVERED')).toBe(false);
+
     expect(STATUS_META.RELEASED.isTerminal).toBe(true);
     expect(STATUS_META.CANCELLED.isTerminal).toBe(true);
     expect(STATUS_META.REFUNDED.isTerminal).toBe(true);
@@ -56,5 +67,16 @@ describe('SafeSwap Manual QR Ph State Machine', () => {
     expect(getAvailableTransitions('RELEASED', 'staff')).toHaveLength(0);
     expect(getAvailableTransitions('RELEASED', 'seller')).toHaveLength(0);
     expect(getAvailableTransitions('CANCELLED', 'buyer')).toHaveLength(0);
+  });
+
+  it('checks 7-day auto-release eligibility correctly', () => {
+    const deliveredAt = '2026-12-01T00:00:00.000Z';
+    const day6 = new Date('2026-12-07T00:00:00.000Z');
+    const day8 = new Date('2026-12-09T00:00:00.000Z');
+
+    expect(isAutoReleaseEligible({ status: 'DELIVERED', delivered_at: deliveredAt }, false, day6)).toBe(false);
+    expect(isAutoReleaseEligible({ status: 'DELIVERED', delivered_at: deliveredAt }, false, day8)).toBe(true);
+    expect(isAutoReleaseEligible({ status: 'DELIVERED', delivered_at: deliveredAt }, true, day8)).toBe(false);
+    expect(isAutoReleaseEligible({ status: 'HELD', delivered_at: deliveredAt }, false, day8)).toBe(false);
   });
 });

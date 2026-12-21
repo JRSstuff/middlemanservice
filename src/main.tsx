@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.tsx';
+import { AuthProvider } from '@/hooks/useAuth';
 
 // Clean up any stale service workers or Workbox caches in development
 if (import.meta.env.DEV && typeof window !== 'undefined') {
@@ -23,6 +24,8 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AuthProvider>
+      <App />
+    </AuthProvider>
   </StrictMode>,
 );

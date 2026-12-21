@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useDeals, type DealWithParticipants } from '@/hooks/useDeals';
+import { getSafuSnapshot, SEED_USER_IDS, subscribeSafuStore } from '@/lib/safu-store';
+import { FourEyesDashboard } from '@/components/staff/FourEyesDashboard';
 import {
   Card,
   Badge,
@@ -11,25 +14,28 @@ import {
   EmptyState,
   showToast,
 } from '@/components/ui';
-import { formatMoney, formatDate, truncateId } from '@/lib/format';
+import {
+  formatMoney,
+  getDealAmounts,
+  truncateId,
+  STANDARD_SERVICE_FEE_LABEL,
+} from '@/lib/format';
 import { manualQrphProvider } from '@/lib/manual-qrph-provider';
 import {
   ShieldCheck,
   CheckCircle,
-  XCircle,
   Eye,
   CurrencyCircleDollar,
   Clock,
   WarningCircle,
-  ArrowSquareOut,
   UserCheck,
   LockKey,
 } from '@phosphor-icons/react';
 
-type QueueTab = 'verify' | 'payouts' | 'disputes' | 'all';
+type QueueTab = 'verify' | 'disputes' | 'payouts' | 'all';
 
 export const StaffConsole: React.FC = () => {
-  const { user, profile } = useAuth();
+  const { user, profile, signInAsDemo } = useAuth();
   const [activeTab, setActiveTab] = useState<QueueTab>('verify');
 
   // Dialog states
@@ -42,32 +48,52 @@ export const StaffConsole: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [amountMismatch, setAmountMismatch] = useState(false);
 
-  // In production, queries supabase for deals in review states
   const { data: deals = [], isLoading, refetch } = useDeals();
+  const [, setStoreTick] = useState(0);
 
-  // Filter queues
+  useEffect(() => {
+    return subscribeSafuStore(() => setStoreTick((t) => t + 1));
+  }, []);
+
+  const snapshot = getSafuSnapshot();
+
   const verifyQueue = deals.filter((d) => d.status === 'PAYMENT_SUBMITTED');
-  const payoutQueue = deals.filter((d) => ['CONFIRMED', 'PAYOUT_PENDING'].includes(d.status));
   const disputeQueue = deals.filter((d) => d.status === 'DISPUTED');
+  const payoutQueue = deals.filter((d) => ['CONFIRMED', 'PAYOUT_PENDING'].includes(d.status));
 
   const currentList =
     activeTab === 'verify'
       ? verifyQueue
       : activeTab === 'payouts'
-      ? payoutQueue
-      : activeTab === 'disputes'
-      ? disputeQueue
-      : deals;
+        ? payoutQueue
+        : activeTab === 'all'
+          ? deals
+          : [];
+
+  const getVerifierForDeal = (dealId: string): string | null => {
+    const verified = snapshot.payments.find(
+      (p) => p.deal_id === dealId && p.direction === 'in' && p.status === 'verified',
+    );
+    return verified?.reviewed_by ?? null;
+  };
+
+  const getSubmittedPaymentForDeal = (dealId: string) =>
+    snapshot.payments.find(
+      (p) => p.deal_id === dealId && p.direction === 'in' && p.status === 'submitted',
+    );
 
   const handleOpenVerify = (deal: DealWithParticipants) => {
+    const submitted = getSubmittedPaymentForDeal(deal.id);
     setSelectedDeal(deal);
     setReviewMode('verify');
-    setBankRef(`BDO-VERIF-${Math.floor(100000 + Math.random() * 900000)}`);
+    setBankRef(
+      submitted?.reference_number || `BDO-VERIF-${Math.floor(100000 + Math.random() * 900000)}`,
+    );
     setRejectReason('');
     setAmountMismatch(false);
   };
 
-  const handleOpenPayout = async (deal: DealWithParticipants) => {
+  const handleOpenPayout = (deal: DealWithParticipants) => {
     setSelectedDeal(deal);
     setReviewMode('payout');
     setPayoutRef(`INSTAPAY-${Math.floor(100000 + Math.random() * 900000)}`);
@@ -79,10 +105,10 @@ export const StaffConsole: React.FC = () => {
     try {
       const instructions = await manualQrphProvider.createPayoutInstructions(
         selectedDeal.id,
-        user?.id || 'staff-001'
+        user?.id || SEED_USER_IDS.staffB,
       );
-      setRevealedAccount(instructions.sellerAccountNumberRaw || '0917-882-9901');
-      showToast.info('Account Revealed', 'Staff reveal action has been logged in audit trail.');
+      setRevealedAccount(instructions.sellerAccountNumberRaw || '0918-999-4321');
+      showToast.info('Account Revealed', 'Logged to SAFU staff audit trail.');
     } catch (err: any) {
       showToast.error('Could not reveal account', err.message);
     }
@@ -96,17 +122,18 @@ export const StaffConsole: React.FC = () => {
     }
     setIsProcessing(true);
     try {
+      const { buyerDeposit } = getDealAmounts(selectedDeal);
       await manualQrphProvider.confirmPayment(
         selectedDeal.id,
-        user?.id || '00000000-0000-0000-0000-000000000003',
+        user?.id || SEED_USER_IDS.staffA,
         {
           bankReference: bankRef,
-          verifiedAmountCentavos: selectedDeal.price_amount + selectedDeal.service_fee_amount,
-        }
+          verifiedAmountCentavos: buyerDeposit,
+        },
       );
-      showToast.success('Deposit Verified', 'Deal moved to HELD. Funds protected in escrow account.');
+      showToast.success('Deposit Verified', 'Deal moved to HELD. Seller may now record proof video & ship.');
       setReviewMode(null);
-      refetch();
+      await refetch();
     } catch (err: any) {
       showToast.error('Verification failed', err.message);
     } finally {
@@ -115,20 +142,20 @@ export const StaffConsole: React.FC = () => {
   };
 
   const handleRejectPayment = async () => {
-    if (!selectedDeal || !rejectReason || rejectReason.length < 5) {
-      showToast.error('Reason Required', 'Please enter a clear explanation for the buyer.');
+    if (!selectedDeal || !rejectReason || rejectReason.trim().length < 5) {
+      showToast.error('Reason Required', 'Please enter a clear explanation (min 5 chars).');
       return;
     }
     setIsProcessing(true);
     try {
       await manualQrphProvider.rejectPayment(
         selectedDeal.id,
-        user?.id || '00000000-0000-0000-0000-000000000003',
-        rejectReason
+        user?.id || SEED_USER_IDS.staffA,
+        rejectReason,
       );
-      showToast.info('Payment Rejected', 'Buyer has been requested to submit valid proof.');
+      showToast.info('Payment Rejected', 'Buyer has been notified to resubmit valid proof.');
       setReviewMode(null);
-      refetch();
+      await refetch();
     } catch (err: any) {
       showToast.error('Rejection failed', err.message);
     } finally {
@@ -142,52 +169,63 @@ export const StaffConsole: React.FC = () => {
     try {
       await manualQrphProvider.confirmPayout(
         selectedDeal.id,
-        user?.id || '00000000-0000-0000-0000-000000000003',
+        user?.id || SEED_USER_IDS.staffB,
         {
           payoutReference: payoutRef,
-        }
+        },
       );
-      showToast.success('Payout Disbursed', 'Seller payment released via QR Ph / InstaPay.');
+      showToast.success('Payout Disbursed!', 'Seller payout completed and permanently locked.');
       setReviewMode(null);
-      refetch();
+      await refetch();
     } catch (err: any) {
-      showToast.error('Payout failed', err.message);
+      showToast.error('Four-Eyes Payout Blocked', err.message);
     } finally {
       setIsProcessing(false);
     }
   };
+
+  const verifierIdForSelected = selectedDeal ? getVerifierForDeal(selectedDeal.id) : null;
+  const isSameVerifierForSelected = Boolean(
+    verifierIdForSelected && user?.id && verifierIdForSelected === user.id,
+  );
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       {/* Top Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
         <div className="flex items-center gap-3">
-          <span className="p-2 bg-ink text-white rounded-md">
+          <span className="p-2 bg-ink text-cream rounded-md">
             <UserCheck size={26} weight="duotone" />
           </span>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-ink">Staff Verification Console</h1>
-              <Badge variant="warning" size="sm">Internal / Staff Only</Badge>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-2xl font-bold tracking-tight text-ink">
+                SAFU Staff Console
+              </h1>
+              <Badge variant="warning" size="sm">
+                {profile?.display_name || 'Staff Officer'}
+              </Badge>
             </div>
             <p className="text-xs text-ink-muted">
-              Manual bank matching, QR Ph deposit review, and seller payout disbursements.
+              QR Ph deposit verification, Four-Eyes dispute arbitration, and seller payout disbursements.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-xs bg-cream p-2.5 rounded border border-border">
-          <Clock size={16} className="text-ink-muted" />
-          <span>SLA Target: <strong>&lt; 2 hours</strong> verification, <strong>&lt; 24h</strong> payout</span>
+        <div className="flex items-center gap-2 text-xs bg-white p-2.5 rounded border border-border shrink-0">
+          <Clock size={16} className="text-ink-muted shrink-0" />
+          <span>SLA: <strong>&lt; 2h</strong> verify · <strong>&lt; 24h</strong> payout</span>
         </div>
       </div>
 
-      {/* Queue Tabs */}
-      <div className="flex gap-2 border-b border-border pb-2 overflow-x-auto">
+      {/* 4 Crisp Queue Tabs */}
+      <div className="flex gap-2 border-b border-border pb-2 overflow-x-auto" role="tablist">
         <button
+          role="tab"
+          aria-selected={activeTab === 'verify'}
           onClick={() => setActiveTab('verify')}
-          className={`px-3 py-1.5 text-xs font-bold rounded-md flex items-center gap-2 transition-colors ${
-            activeTab === 'verify' ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink hover:bg-hover'
+          className={`px-3 py-1.5 text-xs font-bold rounded-md flex items-center gap-2 transition-colors whitespace-nowrap focus-ring ${
+            activeTab === 'verify' ? 'bg-ink text-cream' : 'text-ink-muted hover:text-ink hover:bg-hover'
           }`}
         >
           <span>Verify Deposits</span>
@@ -197,33 +235,39 @@ export const StaffConsole: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('payouts')}
-          className={`px-3 py-1.5 text-xs font-bold rounded-md flex items-center gap-2 transition-colors ${
-            activeTab === 'payouts' ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink hover:bg-hover'
-          }`}
-        >
-          <span>Payouts Due</span>
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-lime text-ink font-mono">
-            {payoutQueue.length}
-          </span>
-        </button>
-
-        <button
+          role="tab"
+          aria-selected={activeTab === 'disputes'}
           onClick={() => setActiveTab('disputes')}
-          className={`px-3 py-1.5 text-xs font-bold rounded-md flex items-center gap-2 transition-colors ${
-            activeTab === 'disputes' ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink hover:bg-hover'
+          className={`px-3 py-1.5 text-xs font-bold rounded-md flex items-center gap-2 transition-colors whitespace-nowrap focus-ring ${
+            activeTab === 'disputes' ? 'bg-ink text-cream' : 'text-ink-muted hover:text-ink hover:bg-hover'
           }`}
         >
-          <span>Disputes</span>
+          <span>Four-Eyes Disputes</span>
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white border border-border text-ink font-mono">
             {disputeQueue.length}
           </span>
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeTab === 'payouts'}
+          onClick={() => setActiveTab('payouts')}
+          className={`px-3 py-1.5 text-xs font-bold rounded-md flex items-center gap-2 transition-colors whitespace-nowrap focus-ring ${
+            activeTab === 'payouts' ? 'bg-ink text-cream' : 'text-ink-muted hover:text-ink hover:bg-hover'
+          }`}
+        >
+          <span>Seller Payouts</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-lime text-ink font-mono">
+            {payoutQueue.length}
+          </span>
+        </button>
+
+        <button
+          role="tab"
+          aria-selected={activeTab === 'all'}
           onClick={() => setActiveTab('all')}
-          className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
-            activeTab === 'all' ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink hover:bg-hover'
+          className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors whitespace-nowrap focus-ring ${
+            activeTab === 'all' ? 'bg-ink text-cream' : 'text-ink-muted hover:text-ink hover:bg-hover'
           }`}
         >
           All Deals ({deals.length})
@@ -236,37 +280,43 @@ export const StaffConsole: React.FC = () => {
           <Skeleton.Card />
           <Skeleton.Card />
         </div>
+      ) : activeTab === 'disputes' ? (
+        <FourEyesDashboard disputeDeals={disputeQueue} onUpdated={() => refetch()} />
       ) : currentList.length === 0 ? (
         <Card padding="lg">
           <EmptyState
             icon={<CheckCircle size={48} />}
             title="Queue Empty"
-            description="No transactions currently awaiting staff action in this queue."
+            description="No transactions currently awaiting action in this queue."
           />
         </Card>
       ) : (
         <div className="space-y-3">
           {currentList.map((deal) => {
-            const expectedCentavos = deal.price_amount + deal.service_fee_amount;
+            const { buyerDeposit, sellerPayout } = getDealAmounts(deal);
+            const verifierId = getVerifierForDeal(deal.id);
+            const isSameOfficer = Boolean(verifierId && user?.id && verifierId === user.id);
+
             return (
-              <Card key={deal.id} padding="md" className="hover:border-ink transition-colors">
+              <Card key={deal.id} padding="md" className="bg-white space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs text-ink-light font-bold">
+                      <span className="font-mono text-xs text-ink-muted font-bold">
                         {truncateId(deal.id)}
                       </span>
-                      <span className="text-xs text-ink-muted">•</span>
-                      <span className="text-xs text-ink-muted">Buyer: {deal.buyer?.display_name || 'Buyer'}</span>
-                      <span className="text-xs text-ink-muted">&rarr;</span>
-                      <span className="text-xs text-ink-muted">Seller: {deal.seller?.display_name || 'Seller'}</span>
+                      <span className="text-xs text-ink-muted">
+                        {deal.buyer?.display_name || 'Buyer'} → {deal.seller?.display_name || 'Seller'}
+                      </span>
                       <Badge
                         variant={
-                          deal.status === 'PAYMENT_SUBMITTED'
+                          deal.status === 'PAYMENT_SUBMITTED' || deal.status === 'PAYOUT_PENDING'
                             ? 'warning'
                             : deal.status === 'HELD'
-                            ? 'success'
-                            : 'info'
+                              ? 'success'
+                              : deal.status === 'DISPUTED'
+                                ? 'danger'
+                                : 'info'
                         }
                         size="sm"
                         dot
@@ -274,39 +324,52 @@ export const StaffConsole: React.FC = () => {
                         {deal.status}
                       </Badge>
                     </div>
-                    <h3 className="font-bold text-base text-ink">{deal.title}</h3>
+                    <Link
+                      to={`/deals/${deal.id}`}
+                      className="font-bold text-base text-ink hover:underline block line-clamp-1"
+                    >
+                      {deal.title}
+                    </Link>
                     <p className="text-xs text-ink-muted line-clamp-1">
-                      Inspection Terms: {deal.terms}
+                      Terms: {deal.terms}
                     </p>
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 border-t sm:border-t-0 pt-2 sm:pt-0 border-border">
                     <div className="text-left sm:text-right">
-                      <p className="text-[11px] text-ink-muted">Total Deposit</p>
+                      <p className="text-[11px] text-ink-muted">
+                        {activeTab === 'payouts' ? 'Seller Payout' : 'Total Deposit'}
+                      </p>
                       <p className="font-mono font-bold text-base text-ink font-tabular">
-                        {formatMoney(expectedCentavos, deal.price_currency)}
+                        {formatMoney(
+                          activeTab === 'payouts' ? sellerPayout : buyerDeposit,
+                          deal.price_currency,
+                        )}
                       </p>
                     </div>
 
-                    {/* Action buttons per queue */}
                     {deal.status === 'PAYMENT_SUBMITTED' && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => handleOpenVerify(deal)}
-                      >
-                        Verify Receipt
+                      <Button size="sm" variant="primary" onClick={() => handleOpenVerify(deal)}>
+                        Verify Deposit
                       </Button>
                     )}
 
-                    {['CONFIRMED', 'PAYOUT_PENDING'].includes(deal.status) && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => handleOpenPayout(deal)}
-                      >
-                        Process Payout
+                    {['CONFIRMED', 'PAYOUT_PENDING'].includes(deal.status) && !isSameOfficer && (
+                      <Button size="sm" variant="primary" onClick={() => handleOpenPayout(deal)}>
+                        Disburse Payout
                       </Button>
+                    )}
+
+                    {['CONFIRMED', 'PAYOUT_PENDING'].includes(deal.status) && isSameOfficer && (
+                      <Badge variant="warning" size="sm">
+                        Four-Eyes Locked
+                      </Badge>
+                    )}
+
+                    {deal.status === 'RELEASED' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-cream border border-border text-xs font-bold text-ink">
+                        <LockKey size={14} /> Disbursed
+                      </span>
                     )}
 
                     {deal.status === 'HELD' && (
@@ -316,13 +379,35 @@ export const StaffConsole: React.FC = () => {
                     )}
                   </div>
                 </div>
+
+                {/* Four-Eyes amber callout when Staff A tries to view payout they verified */}
+                {['CONFIRMED', 'PAYOUT_PENDING'].includes(deal.status) && isSameOfficer && (
+                  <div className="p-2.5 bg-blush border border-ink/20 rounded text-xs text-ink flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <LockKey size={16} className="shrink-0" />
+                      <span>
+                        <strong>Four-Eyes:</strong> switch to <strong>Staff Officer B</strong> to approve payout (you verified this deposit).
+                      </span>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => {
+                        signInAsDemo('staffB');
+                        showToast.success('Switched to Staff Officer B', 'Four-Eyes payout approval unlocked.');
+                      }}
+                    >
+                      Switch to Staff B
+                    </Button>
+                  </div>
+                )}
               </Card>
             );
           })}
         </div>
       )}
 
-      {/* VERIFY PAYMENT DIALOG */}
+      {/* VERIFY DEPOSIT DIALOG */}
       {selectedDeal && reviewMode === 'verify' && (
         <Dialog open={true} onOpenChange={() => setReviewMode(null)}>
           <Dialog.Content className="max-w-lg">
@@ -336,90 +421,83 @@ export const StaffConsole: React.FC = () => {
             </Dialog.Header>
 
             <Dialog.Description>
-              Match the buyer's uploaded proof against SafeSwap bank / e-wallet transaction history.
+              Reconcile the buyer&apos;s submitted receipt against the SAFU trust bank statement.
             </Dialog.Description>
 
-            <div className="my-4 space-y-4">
-              {/* Financial reconciliation */}
-              <div className="p-3 bg-cream border border-border rounded-md text-xs space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-ink-muted">Deal Reference:</span>
-                  <span className="font-mono font-bold">SS-{selectedDeal.id.slice(0, 8).toUpperCase()}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-ink-muted">Expected Item Price:</span>
-                  <span className="font-mono">{formatMoney(selectedDeal.price_amount, selectedDeal.price_currency)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-ink-muted">3% Service Fee:</span>
-                  <span className="font-mono">{formatMoney(selectedDeal.service_fee_amount, selectedDeal.price_currency)}</span>
-                </div>
-                <div className="flex justify-between pt-1 border-t border-border font-bold text-sm">
-                  <span>Required Bank Transfer Amount:</span>
-                  <span className="font-mono text-ink">
-                    {formatMoney(selectedDeal.price_amount + selectedDeal.service_fee_amount, selectedDeal.price_currency)}
-                  </span>
-                </div>
-              </div>
+            {(() => {
+              const { price, fee, buyerDeposit } = getDealAmounts(selectedDeal);
+              return (
+                <div className="my-4 space-y-4">
+                  <div className="p-3 bg-cream border border-border rounded-md text-xs space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-ink-muted">Deal Reference:</span>
+                      <span className="font-mono font-bold">
+                        SAFU-{selectedDeal.id.slice(0, 8).toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-ink-muted">Item Price:</span>
+                      <span className="font-mono font-tabular">
+                        {formatMoney(price, selectedDeal.price_currency)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-ink-muted">SAFU Service Fee ({STANDARD_SERVICE_FEE_LABEL}):</span>
+                      <span className="font-mono font-tabular">
+                        {formatMoney(fee, selectedDeal.price_currency)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between pt-1 border-t border-border font-bold text-sm">
+                      <span>Required Deposit:</span>
+                      <span className="font-mono text-ink font-tabular">
+                        {formatMoney(buyerDeposit, selectedDeal.price_currency)}
+                      </span>
+                    </div>
+                  </div>
 
-              {/* Duplicate reference check simulated indicator */}
-              <div className="p-2.5 bg-lime rounded border border-ink/20 text-xs text-ink flex items-center justify-between">
-                <span className="flex items-center gap-1.5">
-                  <CheckCircle size={16} />
-                  <span><strong>Fraud Check Passed:</strong> Bank reference number is unique across all deals.</span>
-                </span>
-              </div>
+                  <div className="p-2 bg-white border border-border rounded text-xs flex items-center justify-between">
+                    <span className="text-ink-muted">Simulate Amount Mismatch:</span>
+                    <button
+                      type="button"
+                      onClick={() => setAmountMismatch(!amountMismatch)}
+                      className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                        amountMismatch ? 'bg-blush text-ink border border-ink' : 'bg-cream text-ink'
+                      }`}
+                    >
+                      {amountMismatch ? 'Mismatch Active' : 'Exact Amount'}
+                    </button>
+                  </div>
 
-              {/* Amount Mismatch Toggle for Testing Staff Protection */}
-              <div className="p-2 bg-white border border-border rounded text-xs flex items-center justify-between">
-                <span className="text-ink-muted">Simulate Amount Mismatch:</span>
-                <button
-                  type="button"
-                  onClick={() => setAmountMismatch(!amountMismatch)}
-                  className={`px-2 py-0.5 rounded text-xs font-semibold ${
-                    amountMismatch ? 'bg-blush text-ink border border-ink' : 'bg-cream text-ink'
-                  }`}
-                >
-                  {amountMismatch ? 'Mismatch Simulated' : 'Exact Amount'}
-                </button>
-              </div>
+                  {amountMismatch && (
+                    <div className="p-3 bg-blush rounded border border-ink/20 text-xs text-ink space-y-1">
+                      <p className="font-bold flex items-center gap-1">
+                        <WarningCircle size={16} /> Amount Discrepancy Detected
+                      </p>
+                      <p>Verification is blocked until the buyer matches the exact centavo total.</p>
+                    </div>
+                  )}
 
-              {amountMismatch && (
-                <div className="p-3 bg-blush rounded border border-ink/20 text-xs text-ink space-y-1">
-                  <p className="font-bold flex items-center gap-1">
-                    <WarningCircle size={16} /> Amount Discrepancy Detected
-                  </p>
-                  <p>
-                    Buyer paid less than the required total. Verification is blocked until buyer resolves discrepancy or payment is rejected.
-                  </p>
+                  <Input
+                    label="Confirmed Bank / InstaPay Reference"
+                    value={bankRef}
+                    onChange={(e) => setBankRef(e.target.value)}
+                    hint="Duplicate references across deals are automatically rejected"
+                  />
+
+                  <div className="pt-2 border-t border-border">
+                    <Input
+                      label="Rejection Reason (if rejecting)"
+                      placeholder="e.g. Reference not found in bank ledger"
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                    />
+                  </div>
                 </div>
-              )}
-
-              {/* Bank matching reference */}
-              <Input
-                label="SafeSwap Bank / InstaPay Reference Number"
-                value={bankRef}
-                onChange={(e) => setBankRef(e.target.value)}
-                hint="Confirmed from SafeSwap Maya / UnionBank statement"
-              />
-
-              {/* Rejection input */}
-              <div className="space-y-1 pt-2 border-t border-border">
-                <Input
-                  label="Rejection Reason (if rejecting)"
-                  placeholder="e.g. Reference not found in bank ledger / blurred image"
-                  value={rejectReason}
-                  onChange={(e) => setRejectReason(e.target.value)}
-                />
-              </div>
-            </div>
+              );
+            })()}
 
             <Dialog.Footer className="flex-col sm:flex-row gap-2">
-              <Button
-                variant="danger"
-                onClick={handleRejectPayment}
-                disabled={isProcessing}
-              >
+              <Button variant="danger" onClick={handleRejectPayment} disabled={isProcessing}>
                 Reject Receipt
               </Button>
               <div className="flex gap-2">
@@ -432,7 +510,7 @@ export const StaffConsole: React.FC = () => {
                   disabled={amountMismatch || isProcessing}
                   isLoading={isProcessing}
                 >
-                  Confirm & Hold Funds
+                  Confirm &amp; Hold Funds
                 </Button>
               </div>
             </Dialog.Footer>
@@ -440,7 +518,7 @@ export const StaffConsole: React.FC = () => {
         </Dialog>
       )}
 
-      {/* PROCESS PAYOUT DIALOG */}
+      {/* DISBURSE PAYOUT DIALOG */}
       {selectedDeal && reviewMode === 'payout' && (
         <Dialog open={true} onOpenChange={() => setReviewMode(null)}>
           <Dialog.Content className="max-w-lg">
@@ -454,11 +532,28 @@ export const StaffConsole: React.FC = () => {
             </Dialog.Header>
 
             <Dialog.Description>
-              Buyer has confirmed receipt. Transfer exact funds to the seller's registered QR Ph or bank account.
+              Transfer 100% of the item price to the seller&apos;s verified QR Ph / InstaPay account.
             </Dialog.Description>
 
             <div className="my-4 space-y-4">
-              {/* Seller Payout Details */}
+              {isSameVerifierForSelected && (
+                <div className="p-3 bg-blush border border-ink/20 rounded text-xs text-ink space-y-2">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <LockKey size={16} /> Four-Eyes Compliance Block
+                  </p>
+                  <p>
+                    You verified the buyer&apos;s deposit for this deal. Switch to Staff Officer B to approve payout.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => signInAsDemo('staffB')}
+                  >
+                    Switch to Staff Officer B
+                  </Button>
+                </div>
+              )}
+
               <div className="p-3 bg-cream border border-border rounded-md text-xs space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-ink-muted">Seller Name:</span>
@@ -466,7 +561,7 @@ export const StaffConsole: React.FC = () => {
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-ink-muted">Destination:</span>
-                  <span className="font-semibold">GCash / Maya QR Ph</span>
+                  <span className="font-semibold">GCash / InstaPay</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-ink-muted">Account Number:</span>
@@ -486,27 +581,19 @@ export const StaffConsole: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-border font-bold text-sm">
-                  <span>Net Seller Payout (Disbursement):</span>
-                  <span className="font-mono text-ink">
+                  <span>Seller Payout (100% of Price):</span>
+                  <span className="font-mono text-ink font-tabular">
                     {formatMoney(selectedDeal.price_amount, selectedDeal.price_currency)}
                   </span>
                 </div>
               </div>
 
-              {/* Four-Eyes Compliance Notice */}
-              <div className="p-2.5 bg-white border border-border rounded text-xs text-ink-muted flex items-center gap-2">
-                <LockKey size={18} className="shrink-0 text-ink" />
-                <span>
-                  <strong>Four-Eyes Rule Active:</strong> System ensures the verifier of incoming deposit is not the same staff approving this disbursement.
-                </span>
-              </div>
-
               <Input
-                label="InstaPay / Bank Outbound Reference"
-                placeholder="e.g. INSPY-2026-993812"
+                label="Outbound InstaPay / Bank Reference"
+                placeholder="e.g. INSTAPAY-2026-993812"
                 value={payoutRef}
                 onChange={(e) => setPayoutRef(e.target.value)}
-                hint="Reference number provided by SafeSwap bank app upon sending"
+                hint="Recorded permanently; payout locks once confirmed"
               />
             </div>
 
@@ -517,6 +604,7 @@ export const StaffConsole: React.FC = () => {
               <Button
                 variant="primary"
                 onClick={handleConfirmPayout}
+                disabled={isSameVerifierForSelected || isProcessing}
                 isLoading={isProcessing}
               >
                 Confirm Payout Disbursed

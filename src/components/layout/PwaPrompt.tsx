@@ -21,7 +21,6 @@ export const PwaPrompt: React.FC = () => {
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
 
-    // Listen for service worker updates
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         setNeedRefresh(true);
@@ -49,7 +48,7 @@ export const PwaPrompt: React.FC = () => {
         <Card padding="sm" className="bg-white border-2 border-green shadow-lg flex items-center justify-between gap-3">
           <div className="text-xs">
             <p className="font-semibold text-ink">Update Available</p>
-            <p className="text-ink-muted">A new version of SafeSwap is ready.</p>
+            <p className="text-ink-muted">A new version of SAFU is ready.</p>
           </div>
           <Button
             size="sm"
@@ -72,8 +71,8 @@ export const PwaPrompt: React.FC = () => {
     <div className="fixed bottom-16 md:bottom-6 left-4 right-4 md:left-auto md:right-4 z-40 max-w-sm">
       <Card padding="sm" className="bg-white border border-border shadow-lg flex items-center justify-between gap-3">
         <div className="text-xs">
-          <p className="font-semibold text-ink">Install SafeSwap App</p>
-          <p className="text-ink-muted">Install for offline read access and instant escrow notifications.</p>
+          <p className="font-semibold text-ink">Install SAFU App</p>
+          <p className="text-ink-muted">Install for offline read access and instant escrow alerts.</p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button

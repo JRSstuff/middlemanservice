@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { useDeal, useTransitionDeal } from '@/hooks/useDeal';
+import { useDeal, useTransitionDeal, useConfirmReceipt } from '@/hooks/useDeal';
 import { useAuth } from '@/hooks/useAuth';
-import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import {
   Card,
   Badge,
   Button,
+  Dialog,
   Timeline,
   Skeleton,
   ErrorState,
@@ -14,44 +14,58 @@ import {
 } from '@/components/ui';
 import { DeliveryProofForm } from '@/components/deal/DeliveryProofForm';
 import { ConfirmReceiptDialog } from '@/components/deal/ConfirmReceiptDialog';
+import { InspectionSlaCard } from '@/components/deal/InspectionSlaCard';
+import { LiveRecorder } from '@/components/video/LiveRecorder';
+import { VideoEvidenceDialog } from '@/components/video/VideoEvidenceDialog';
 import { ReportIssueDialog } from '@/components/dispute/ReportIssueDialog';
 import { DisputePanel } from '@/components/dispute/DisputePanel';
-import { STATUS_META, canTransition } from '@/lib/state-machine';
-import { formatMoney, formatDate, truncateId } from '@/lib/format';
+import { STATUS_META } from '@/lib/state-machine';
+import {
+  formatMoney,
+  formatDate,
+  getDealAmounts,
+  truncateId,
+  STANDARD_SERVICE_FEE_LABEL,
+} from '@/lib/format';
+import { analyzeDealRisk } from '@/lib/ai-assistant';
 import {
   ShieldCheck,
   Package,
   CheckCircle,
   Handshake,
   WarningCircle,
-  CurrencyCircleDollar,
   Truck,
-  ArrowSquareOut,
   XCircle,
   Sparkle,
+  VideoCamera,
+  FilmStrip,
+  Compass,
+  ArrowRight,
+  LockKey,
 } from '@phosphor-icons/react';
-import { analyzeDealRisk } from '@/lib/ai-assistant';
 
 export const DealDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const { isOnline } = useOnlineStatus();
+  const { user, profile } = useAuth();
   const { data: deal, isLoading, error, refetch } = useDeal(id);
   const transitionMutation = useTransitionDeal(id || '');
+  const confirmReceiptMutation = useConfirmReceipt(id || '');
 
   const [deliveryDrawerOpen, setDeliveryDrawerOpen] = useState(false);
-  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+  const [approvePayoutOpen, setApprovePayoutOpen] = useState(false);
   const [reportIssueOpen, setReportIssueOpen] = useState(false);
+  const [liveRecorderOpen, setLiveRecorderOpen] = useState(false);
+  const [unboxingUploadOpen, setUnboxingUploadOpen] = useState(false);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
 
-  // AI-Assisted Deal Risk & Safety Screening
-  const riskAssessment = React.useMemo(() => {
+  const riskAssessment = useMemo(() => {
     return deal ? analyzeDealRisk(deal) : null;
   }, [deal]);
 
   if (isLoading) {
     return (
-      <div className="max-w-3xl mx-auto space-y-6">
+      <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex justify-between items-center">
           <Skeleton height="32px" width="40%" />
           <Skeleton height="32px" width="20%" />
@@ -67,7 +81,7 @@ export const DealDetail: React.FC = () => {
       <div className="max-w-md mx-auto py-12">
         <ErrorState
           title="Deal Not Found"
-          description="Unable to load transaction details. The deal may have expired or you may need to sign in."
+          description="Unable to load transaction details. The deal may have been reset or removed."
           onRetry={() => refetch()}
           onGoHome={() => navigate('/')}
         />
@@ -76,37 +90,153 @@ export const DealDetail: React.FC = () => {
   }
 
   const statusMeta = STATUS_META[deal.status];
+  const { price, fee, buyerDeposit, sellerPayout } = getDealAmounts(deal);
 
-  // Determine user's role in this deal
-  const isBuyer = user?.id ? user.id === deal.buyer_id : true; // default to buyer in preview mode
-  const isSeller = user?.id ? user.id === deal.seller_id : false;
-  const isStaff = !isBuyer && !isSeller;
-  const currentRole: 'buyer' | 'seller' | 'admin' | 'system' = isSeller ? 'seller' : isStaff ? 'admin' : 'buyer';
+  // Strict role gating (DEF-02)
+  const roleFromProfile = profile?.role;
+  const isStaff = roleFromProfile === 'staff' || roleFromProfile === 'admin';
+  const isSeller = !isStaff && Boolean(user?.id === deal.seller_id || roleFromProfile === 'seller');
+  const isBuyer = !isStaff && !isSeller;
   const negotiationRole: 'buyer' | 'seller' | null = isSeller ? 'seller' : isBuyer ? 'buyer' : null;
+  const displayRole = isStaff ? 'STAFF' : isSeller ? 'SELLER' : 'BUYER';
 
-  const handleCancel = async () => {
-    if (!window.confirm('Are you sure you want to cancel this deal? This action cannot be undone.')) {
-      return;
+  const handleConfirmReceipt = async () => {
+    try {
+      await confirmReceiptMutation.mutateAsync({
+        actorId: user?.id || deal.buyer_id,
+        note: 'Buyer confirmed physical receipt; 24h unboxing & 7-day hardware warranty SLA verified.',
+      });
+      showToast.success(
+        'Physical Receipt Confirmed',
+        'Run FurMark, CrystalDiskInfo, and Battery Report before approving payout.',
+      );
+      await refetch();
+    } catch (err: any) {
+      showToast.error('Could not confirm receipt', err.message);
     }
+  };
+
+  const handleSimulateAutoRelease = async () => {
+    try {
+      await transitionMutation.mutateAsync({
+        targetStatus: 'PAYOUT_PENDING',
+        action: 'Demo: 7-Day Warranty Expired — Auto-Release Queued',
+        actorId: user?.id || deal.buyer_id,
+        note: 'Simulated 7-day warranty auto-release with no open dispute. Queued for Four-Eyes Staff Officer B disbursement.',
+      });
+      showToast.success(
+        'Auto-Release Triggered!',
+        'Deal moved to PAYOUT_PENDING. Switch to Staff Officer B to disburse.',
+      );
+      await refetch();
+    } catch (err: any) {
+      showToast.error('Simulation failed', err.message);
+    }
+  };
+
+  const handleConfirmCancel = async () => {
     try {
       await transitionMutation.mutateAsync({
         targetStatus: 'CANCELLED',
         action: 'Deal Cancelled by Participant',
+        actorId: user?.id ?? null,
         note: 'Cancelled prior to escrow funding.',
       });
+      setCancelDialogOpen(false);
       showToast.info('Deal Cancelled', 'The transaction has been cancelled.');
+      await refetch();
     } catch (err: any) {
       showToast.error('Cancellation Failed', err.message);
     }
   };
 
+  // Next Step Guided Banner copy
+  let nextStepText = statusMeta.description;
+  let nextStepCta: React.ReactNode = null;
+
+  if (deal.status === 'CREATED') {
+    if (isBuyer) {
+      nextStepText = 'Next step: Scan the SAFU QR Ph code and submit your bank reference to fund escrow.';
+      nextStepCta = (
+        <Link to={`/deals/${deal.id}/pay`}>
+          <Button size="sm" variant="primary" rightIcon={<ArrowRight size={14} />}>
+            Pay via QR Ph
+          </Button>
+        </Link>
+      );
+    } else if (isSeller) {
+      nextStepText = 'Waiting for Buyer Alex to deposit funds into SAFU escrow before shipping.';
+    }
+  } else if (deal.status === 'PAYMENT_SUBMITTED') {
+    if (isStaff) {
+      nextStepText = 'Action needed: Review and verify this buyer deposit in Staff Console → Verify Deposits.';
+      nextStepCta = (
+        <Link to="/staff">
+          <Button size="sm" variant="primary" rightIcon={<ArrowRight size={14} />}>
+            Open Staff Console
+          </Button>
+        </Link>
+      );
+    } else {
+      nextStepText = 'Payment proof submitted. Switch to Staff Officer A in the header to verify the deposit.';
+    }
+  } else if (deal.status === 'PAYMENT_REJECTED') {
+    nextStepText = isBuyer
+      ? 'Your previous payment proof was rejected. Re-check your receipt and resubmit.'
+      : 'Payment proof was rejected. Waiting for buyer to resubmit.';
+    if (isBuyer) {
+      nextStepCta = (
+        <Link to={`/deals/${deal.id}/pay`}>
+          <Button size="sm" variant="danger">
+            Resubmit Proof
+          </Button>
+        </Link>
+      );
+    }
+  } else if (deal.status === 'HELD') {
+    if (isSeller) {
+      nextStepText = 'Escrow funds are locked & protected. Record a live proof video (with 4-char challenge code), then mark as delivered with tracking.';
+    } else if (isBuyer) {
+      nextStepText = 'Funds are protected in SAFU escrow. Waiting for Seller Maria to record proof video and ship via insured courier.';
+    } else {
+      nextStepText = 'Funds verified & held. Seller may now record proof video and dispatch the unit.';
+    }
+  } else if (deal.status === 'DELIVERED') {
+    if (isBuyer) {
+      nextStepText = deal.received_at
+        ? 'Receipt confirmed! Complete your 24h unboxing proof & 7-day hardware checks, then approve payout (or report an issue).'
+        : 'Step 1: Click Confirm Receipt when the parcel arrives. Step 2: Upload 24h unboxing video & verify hardware before approving payout.';
+    } else if (isSeller) {
+      nextStepText = 'Item marked delivered. Buyer has 24h to upload unboxing proof and 7 days to inspect hardware.';
+    }
+  } else if (deal.status === 'PAYOUT_PENDING' || deal.status === 'CONFIRMED') {
+    if (isStaff) {
+      nextStepText = 'Four-Eyes Payout Ready: Staff Officer B must approve outbound transfer in Staff Console → Seller Payouts.';
+      nextStepCta = (
+        <Link to="/staff">
+          <Button size="sm" variant="primary" rightIcon={<ArrowRight size={14} />}>
+            Disburse Payout
+          </Button>
+        </Link>
+      );
+    } else {
+      nextStepText = 'Queued for Four-Eyes disbursement. Switch to Staff Officer B in the header to complete the seller payout.';
+    }
+  } else if (deal.status === 'DISPUTED') {
+    nextStepText = isStaff
+      ? 'Dispute active! Review buyer/seller offers and AI recommendation in Staff Console → Four-Eyes Disputes.'
+      : 'Escrow funds are frozen. Use the Dispute Negotiation panel below to agree on a 1%–20% discount or escalate to staff.';
+  } else if (deal.status === 'RELEASED') {
+    nextStepText = 'Deal completed & funds disbursed. Payout is permanently locked.';
+  }
+
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6">
       {/* Top Breadcrumb & Status Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <Link to="/" className="text-xs text-ink-muted hover:text-ink">
+            <Link to="/" className="text-xs text-ink-muted hover:text-ink underline">
               Dashboard
             </Link>
             <span className="text-xs text-ink-light">/</span>
@@ -123,43 +253,97 @@ export const DealDetail: React.FC = () => {
         </div>
 
         <div className="text-left sm:text-right shrink-0">
-          <p className="text-xs text-ink-muted">Escrow Amount</p>
+          <p className="text-xs text-ink-muted">Item Price</p>
           <p className="font-mono font-bold text-2xl text-ink font-tabular">
-            {formatMoney(deal.price_amount, deal.price_currency)}
+            {formatMoney(price, deal.price_currency)}
+          </p>
+          <p className="text-[11px] font-mono text-ink-muted">
+            +{STANDARD_SERVICE_FEE_LABEL} fee ({formatMoney(fee, deal.price_currency)})
           </p>
         </div>
       </div>
 
-      {/* Escrow Partner Protection Badge Callout */}
-      {deal.status === 'HELD' && (
-        <div className="p-4 bg-lime border border-ink/20 rounded-md flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="p-2 bg-green rounded text-ink">
-              <ShieldCheck size={24} weight="duotone" />
-            </span>
-            <div>
-              <p className="text-sm font-bold text-ink">Funds Protected in Regulated Escrow</p>
-              <p className="text-xs text-ink-muted">
-                {formatMoney(deal.price_amount, deal.price_currency)} is held in trust. The seller CANNOT withdraw until delivery is confirmed.
-              </p>
-            </div>
+      {/* Next Step Guided Banner */}
+      <div className="p-4 bg-lime/70 border border-ink/20 rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5 text-xs text-ink">
+          <Compass size={20} weight="duotone" className="shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold uppercase tracking-wide text-[10px] text-ink-muted">
+              Next Step ({displayRole})
+            </p>
+            <p className="font-medium text-sm text-ink">{nextStepText}</p>
           </div>
-          <span className="text-xs font-mono text-ink-light hidden md:inline-block">
-            REF: {deal.payment_provider_ref || 'SECURE_VAULT'}
-          </span>
         </div>
-      )}
+        {nextStepCta && <div className="shrink-0">{nextStepCta}</div>}
+      </div>
 
-      {/* Grid: Timeline and Action Sidebar */}
+      {/* Grid: Main Column & Action Sidebar */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Left Column: Timeline & Details */}
         <div className="md:col-span-2 space-y-6">
+          {/* Active Dispute Negotiation Panel (DEF-04 persistent) */}
           {deal.status === 'DISPUTED' && (
             <DisputePanel deal={deal} role={negotiationRole} />
           )}
 
+          {/* 24h Unboxing + 7-Day Hardware Warranty SLA Card */}
+          {deal.delivered_at && (
+            <InspectionSlaCard
+              deal={deal}
+              userId={user?.id}
+              isBuyer={isBuyer}
+              onOpenUnboxingUpload={isBuyer ? () => setUnboxingUploadOpen(true) : undefined}
+              onSimulateAutoRelease={isBuyer ? handleSimulateAutoRelease : undefined}
+              isSimulating={transitionMutation.isPending}
+            />
+          )}
+
+          {/* Recorded Video Evidence Vault */}
+          <Card padding="md" className="bg-white space-y-3">
+            <Card.Header>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h3 className="font-bold text-sm text-ink flex items-center gap-2">
+                  <FilmStrip size={18} /> Verification Videos (<code>proof-videos</code>)
+                </h3>
+                <Badge variant="info" size="sm">
+                  {deal.videos?.length || 0} saved
+                </Badge>
+              </div>
+            </Card.Header>
+            <Card.Body className="space-y-2 text-xs">
+              {!deal.videos || deal.videos.length === 0 ? (
+                <p className="text-ink-muted">
+                  No verification videos uploaded yet. Seller live proof requires a 4-character challenge code; buyer unboxing proof is due within 24h of delivery.
+                </p>
+              ) : (
+                deal.videos.map((v) => (
+                  <div
+                    key={v.id}
+                    className="p-2.5 bg-cream border border-border rounded flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="font-semibold text-ink capitalize">
+                        {v.kind.replace('_', ' ').replace('-', ' ')}{' '}
+                        {v.code && (
+                          <span className="ml-1 font-mono bg-lime px-1.5 py-0.5 rounded text-[10px] border border-ink/15">
+                            CODE: {v.code}
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-[11px] font-mono text-ink-muted truncate">
+                        SHA-256: {v.fingerprintSha256.slice(0, 16)}… · {(v.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                      </p>
+                    </div>
+                    <Badge variant="success" size="sm">
+                      {v.status === 'uploaded' ? 'Cloud Vault' : 'Local Vault'}
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </Card.Body>
+          </Card>
+
           {/* Status Timeline */}
-          <Card padding="md">
+          <Card padding="md" className="bg-white">
             <Card.Header>
               <h3 className="font-bold text-sm text-ink">Escrow State Timeline</h3>
             </Card.Header>
@@ -175,7 +359,7 @@ export const DealDetail: React.FC = () => {
                           <ShieldCheck size={16} />
                         ) : step.to_status === 'DELIVERED' ? (
                           <Package size={16} />
-                        ) : step.to_status === 'CONFIRMED' ? (
+                        ) : step.to_status === 'CONFIRMED' || step.to_status === 'RELEASED' ? (
                           <CheckCircle size={16} />
                         ) : (
                           <Handshake size={16} />
@@ -188,18 +372,19 @@ export const DealDetail: React.FC = () => {
                     />
                   );
                 })}
-                {/* Show upcoming placeholder if not terminal */}
-                {!statusMeta.isTerminal && deal.status !== 'CONFIRMED' && (
+                {!statusMeta.isTerminal && deal.status !== 'PAYOUT_PENDING' && (
                   <Timeline.Item
                     icon={<CheckCircle size={16} />}
                     title={
                       deal.status === 'CREATED'
-                        ? 'Payment Deposit'
+                        ? 'QR Ph Deposit & Verification'
                         : deal.status === 'HELD'
-                        ? 'Item Delivery'
-                        : 'Receipt Confirmation'
+                          ? 'Live Proof Video & Delivery'
+                          : deal.status === 'DELIVERED'
+                            ? 'Hardware Inspection & Payout Approval'
+                            : 'Next Escrow Milestone'
                     }
-                    description="Awaiting party action"
+                    description="Awaiting next authorized action"
                     timestamp="Pending"
                     status="upcoming"
                   />
@@ -208,8 +393,41 @@ export const DealDetail: React.FC = () => {
             </Card.Body>
           </Card>
 
+          {/* Delivery Proof Card */}
+          {deal.deliveryProofs.length > 0 && (
+            <Card padding="md" className="bg-white border border-border">
+              <Card.Header>
+                <div className="flex items-center gap-2">
+                  <Truck size={20} className="text-ink" />
+                  <h3 className="font-bold text-sm text-ink">Delivery Proof Details</h3>
+                </div>
+              </Card.Header>
+              <Card.Body className="space-y-2 text-xs">
+                <div className="flex justify-between py-1 border-b border-border/50">
+                  <span className="text-ink-muted">Delivered Timestamp:</span>
+                  <span className="font-mono text-ink">{formatDate(deal.delivered_at)}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-border/50">
+                  <span className="text-ink-muted">Courier / Tracking:</span>
+                  <span className="font-mono font-bold text-ink">
+                    {deal.deliveryProofs[0]?.tracking_number || deal.waybill_number || 'Pending'}
+                  </span>
+                </div>
+                {deal.deliveryProofs[0]?.carrier && (
+                  <div className="flex justify-between py-1 border-b border-border/50">
+                    <span className="text-ink-muted">Carrier:</span>
+                    <span className="text-ink">{deal.deliveryProofs[0].carrier}</span>
+                  </div>
+                )}
+                {deal.deliveryProofs[0]?.notes && (
+                  <p className="text-ink-muted pt-1">Notes: {deal.deliveryProofs[0].notes}</p>
+                )}
+              </Card.Body>
+            </Card>
+          )}
+
           {/* Transaction Terms & Description */}
-          <Card padding="md" className="space-y-4">
+          <Card padding="md" className="bg-white space-y-4">
             <Card.Header>
               <h3 className="font-bold text-sm text-ink">Agreed Escrow Terms</h3>
             </Card.Header>
@@ -219,7 +437,7 @@ export const DealDetail: React.FC = () => {
                 <p className="text-ink mt-0.5">{deal.description || 'No additional description provided.'}</p>
               </div>
               <div className="pt-2 border-t border-border">
-                <p className="text-xs font-semibold text-ink-muted uppercase">Inspection & Acceptance Terms</p>
+                <p className="text-xs font-semibold text-ink-muted uppercase">Inspection &amp; Acceptance Terms</p>
                 <p className="text-ink mt-0.5">{deal.terms}</p>
               </div>
             </Card.Body>
@@ -234,10 +452,8 @@ export const DealDetail: React.FC = () => {
                     <Sparkle size={18} weight="fill" />
                   </span>
                   <div>
-                    <h3 className="font-bold text-sm text-ink flex items-center gap-1.5">
-                      AI Escrow Risk & Safety Screener
-                    </h3>
-                    <p className="text-xs text-ink-muted">Automated scam pattern and inspection clause audit</p>
+                    <h3 className="font-bold text-sm text-ink">AI Escrow Risk &amp; Safety Screener</h3>
+                    <p className="text-xs text-ink-muted">Automated scam pattern &amp; warranty clause audit</p>
                   </div>
                 </div>
                 <Badge
@@ -245,8 +461,8 @@ export const DealDetail: React.FC = () => {
                     riskAssessment.riskLevel === 'LOW'
                       ? 'success'
                       : riskAssessment.riskLevel === 'MODERATE'
-                      ? 'warning'
-                      : 'danger'
+                        ? 'warning'
+                        : 'danger'
                   }
                   size="sm"
                 >
@@ -257,72 +473,43 @@ export const DealDetail: React.FC = () => {
               <div className="text-xs space-y-1.5 pt-2 border-t border-border">
                 {riskAssessment.positiveSignals.map((signal, idx) => (
                   <p key={idx} className="flex items-center gap-2 text-ink">
-                    <CheckCircle size={14} className="text-green shrink-0" weight="fill" />
+                    <CheckCircle size={14} className="text-ink shrink-0" weight="fill" />
                     <span>{signal}</span>
                   </p>
                 ))}
                 {riskAssessment.riskFactors.map((factor, idx) => (
                   <p key={idx} className="flex items-center gap-2 text-ink-muted">
-                    <WarningCircle size={14} className="text-yellow-600 shrink-0" weight="fill" />
+                    <WarningCircle size={14} className="text-ink shrink-0" weight="fill" />
                     <span>{factor}</span>
                   </p>
                 ))}
                 {riskAssessment.recommendations.map((rec, idx) => (
                   <p key={idx} className="text-[11px] text-ink-muted italic pl-5">
-                    💡 Tip: {rec}
+                    Tip: {rec}
                   </p>
                 ))}
               </div>
             </Card>
           )}
-
-          {/* Delivery Proof Card (if delivered) */}
-          {(deal.status === 'DELIVERED' || deal.status === 'CONFIRMED') && (
-            <Card padding="md" className="bg-white border-green border-2">
-              <Card.Header>
-                <div className="flex items-center gap-2">
-                  <Truck size={20} className="text-ink" />
-                  <h3 className="font-bold text-sm text-ink">Delivery Proof Details</h3>
-                </div>
-              </Card.Header>
-              <Card.Body className="space-y-2 text-sm">
-                <div className="flex justify-between py-1 border-b border-border/50 text-xs">
-                  <span className="text-ink-muted">Delivery Timestamp:</span>
-                  <span className="font-mono text-ink">{formatDate(deal.delivered_at)}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-border/50 text-xs">
-                  <span className="text-ink-muted">Courier / Tracking:</span>
-                  <span className="font-mono font-bold text-ink">
-                    {deal.deliveryProofs[0]?.tracking_number || 'Air21 Armored Express #AR-99321'}
-                  </span>
-                </div>
-                {deal.deliveryProofs[0]?.notes && (
-                  <p className="text-xs text-ink-muted pt-1">
-                    Notes: {deal.deliveryProofs[0].notes}
-                  </p>
-                )}
-              </Card.Body>
-            </Card>
-          )}
         </div>
 
-        {/* Right Column: Transaction Controls & Roles */}
+        {/* Right Column: Role-Gated Participant Actions (DEF-02) */}
         <div className="space-y-4">
-          <Card padding="md" className="space-y-4">
-            <h3 className="font-bold text-sm text-ink">Participant Actions</h3>
+          <Card padding="md" className="space-y-4 bg-white">
+            <h3 className="font-bold text-sm text-ink">Authorized Actions</h3>
 
-            {/* Role indicator */}
             <div className="p-3 bg-cream border border-border rounded-md text-xs space-y-1">
-              <p className="text-ink-muted">Signed in as:</p>
-              <p className="font-bold text-ink flex items-center justify-between">
-                <span>{user?.email || 'Buyer Alex'}</span>
-                <span className="font-mono text-ink-light uppercase">({currentRole})</span>
+              <p className="text-ink-muted">Active Persona:</p>
+              <p className="font-bold text-ink flex items-center justify-between gap-2">
+                <span className="truncate">{profile?.display_name || user?.email || 'Buyer Alex'}</span>
+                <Badge variant="info" size="sm">
+                  {displayRole}
+                </Badge>
               </p>
             </div>
 
-            {/* Action Buttons based on status */}
             <div className="space-y-2">
-              {/* CREATED: Buyer pays */}
+              {/* CREATED: Buyer ONLY pays */}
               {deal.status === 'CREATED' && isBuyer && (
                 <Link to={`/deals/${deal.id}/pay`} className="block">
                   <Button variant="primary" fullWidth size="lg">
@@ -331,104 +518,188 @@ export const DealDetail: React.FC = () => {
                 </Link>
               )}
 
-              {/* HELD: Seller marks delivered */}
-              {deal.status === 'HELD' && (
-                <Button
-                  variant="primary"
-                  fullWidth
-                  size="lg"
-                  leftIcon={<Truck size={18} />}
-                  onClick={() => setDeliveryDrawerOpen(true)}
-                >
-                  Mark as Delivered
-                </Button>
+              {/* PAYMENT_REJECTED: Buyer ONLY resubmits */}
+              {deal.status === 'PAYMENT_REJECTED' && isBuyer && (
+                <Link to={`/deals/${deal.id}/pay`} className="block">
+                  <Button variant="primary" fullWidth size="lg">
+                    Resubmit Payment Proof
+                  </Button>
+                </Link>
               )}
 
-              {/* DELIVERED: Buyer confirms */}
-              {deal.status === 'DELIVERED' && (
-                <Button
-                  variant="primary"
-                  fullWidth
-                  size="lg"
-                  leftIcon={<CheckCircle size={18} />}
-                  onClick={() => setConfirmDialogOpen(true)}
-                >
-                  Confirm Receipt & Release
-                </Button>
+              {/* HELD: Seller ONLY records live proof video & marks delivered */}
+              {deal.status === 'HELD' && isSeller && (
+                <>
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    leftIcon={<VideoCamera size={18} />}
+                    onClick={() => setLiveRecorderOpen(true)}
+                  >
+                    Record Proof Video
+                  </Button>
+                  <Button
+                    variant="primary"
+                    fullWidth
+                    size="lg"
+                    leftIcon={<Truck size={18} />}
+                    onClick={() => setDeliveryDrawerOpen(true)}
+                  >
+                    Mark as Delivered
+                  </Button>
+                </>
               )}
 
-              {/* CREATED: Cancel */}
-              {deal.status === 'CREATED' && (
+              {/* DELIVERED: Buyer ONLY confirms receipt, uploads unboxing, approves payout, reports issue */}
+              {deal.status === 'DELIVERED' && isBuyer && (
+                <>
+                  {!deal.received_at && (
+                    <Button
+                      variant="secondary"
+                      fullWidth
+                      leftIcon={<Package size={18} />}
+                      isLoading={confirmReceiptMutation.isPending}
+                      onClick={handleConfirmReceipt}
+                    >
+                      Confirm Receipt
+                    </Button>
+                  )}
+
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    leftIcon={<FilmStrip size={18} />}
+                    onClick={() => setUnboxingUploadOpen(true)}
+                  >
+                    Upload Unboxing Video
+                  </Button>
+
+                  <Button
+                    variant="primary"
+                    fullWidth
+                    size="lg"
+                    leftIcon={<CheckCircle size={18} />}
+                    onClick={() => setApprovePayoutOpen(true)}
+                  >
+                    Approve Payout
+                  </Button>
+
+                  <Button
+                    variant="danger"
+                    fullWidth
+                    leftIcon={<WarningCircle size={18} />}
+                    onClick={() => setReportIssueOpen(true)}
+                  >
+                    Report an Issue
+                  </Button>
+                </>
+              )}
+
+              {/* CREATED: Cancel via accessible Radix Dialog (DEF-08) */}
+              {deal.status === 'CREATED' && (isBuyer || isSeller || isStaff) && (
                 <Button
                   variant="ghost"
                   fullWidth
                   leftIcon={<XCircle size={16} />}
-                  onClick={handleCancel}
-                  isLoading={transitionMutation.isPending}
+                  onClick={() => setCancelDialogOpen(true)}
                 >
                   Cancel Deal
                 </Button>
               )}
 
-              {deal.status === 'HELD' && (
+              {/* HELD: Buyer can raise dispute */}
+              {deal.status === 'HELD' && isBuyer && (
                 <Link to={`/deals/${deal.id}/dispute`} className="block">
-                  <Button
-                    variant="danger"
-                    fullWidth
-                    leftIcon={<WarningCircle size={18} />}
-                  >
+                  <Button variant="danger" fullWidth leftIcon={<WarningCircle size={18} />}>
                     Raise Dispute
                   </Button>
                 </Link>
               )}
 
-              {deal.status === 'DELIVERED' && isBuyer && (
-                <Button
-                  variant="danger"
-                  fullWidth
-                  leftIcon={<WarningCircle size={18} />}
-                  onClick={() => setReportIssueOpen(true)}
-                >
-                  Report an Issue
-                </Button>
+              {/* STAFF quick link */}
+              {isStaff && ['PAYMENT_SUBMITTED', 'PAYOUT_PENDING', 'CONFIRMED', 'DISPUTED'].includes(deal.status) && (
+                <Link to="/staff" className="block">
+                  <Button variant="primary" fullWidth>
+                    Open in Staff Console
+                  </Button>
+                </Link>
+              )}
+
+              {/* RELEASED terminal lock badge */}
+              {deal.status === 'RELEASED' && (
+                <div className="p-3 bg-cream border border-border rounded text-xs text-ink flex items-center gap-2">
+                  <LockKey size={16} className="shrink-0" />
+                  <span>
+                    <strong>Disbursed &amp; Locked.</strong> Ref: {deal.payout_ref || 'Completed'}
+                  </span>
+                </div>
+              )}
+
+              {/* Informative waiting state when no direct action for current role */}
+              {((deal.status === 'CREATED' && isSeller) ||
+                (deal.status === 'HELD' && isBuyer) ||
+                (deal.status === 'DELIVERED' && isSeller) ||
+                (deal.status === 'PAYMENT_SUBMITTED' && !isStaff) ||
+                (deal.status === 'PAYOUT_PENDING' && !isStaff)) && (
+                <p className="text-xs text-ink-muted bg-cream/70 p-2.5 rounded border border-border">
+                  No action required from <strong>{displayRole}</strong> right now. Use the persona switcher in the header to test the next party&apos;s step.
+                </p>
               )}
             </div>
           </Card>
 
-          {/* Pricing & Fee Summary */}
-          <Card padding="md" className="space-y-3 text-xs">
-            <h4 className="font-bold text-ink uppercase tracking-wider text-[11px]">Fee Summary</h4>
-            <div className="flex justify-between">
-              <span className="text-ink-muted">Transaction Value:</span>
-              <span className="font-mono font-medium">{formatMoney(deal.price_amount, deal.price_currency)}</span>
+          {/* Locked 2.5% Fee Summary */}
+          <Card padding="md" className="space-y-2.5 text-xs bg-white">
+            <div className="flex items-center justify-between">
+              <h4 className="font-bold text-ink uppercase tracking-wider text-[11px]">
+                Fee Summary
+              </h4>
+              <Badge variant="success" size="sm">
+                {STANDARD_SERVICE_FEE_LABEL}
+              </Badge>
             </div>
             <div className="flex justify-between">
-              <span className="text-ink-muted">Service Fee (3%):</span>
-              <span className="font-mono font-medium">{formatMoney(deal.service_fee_amount, deal.price_currency)}</span>
+              <span className="text-ink-muted">Item Price:</span>
+              <span className="font-mono font-medium font-tabular">
+                {formatMoney(price, deal.price_currency)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-ink-muted">SAFU Fee ({STANDARD_SERVICE_FEE_LABEL}):</span>
+              <span className="font-mono font-medium font-tabular">
+                {formatMoney(fee, deal.price_currency)}
+              </span>
             </div>
             <div className="flex justify-between pt-2 border-t border-border font-bold text-sm">
-              <span>Total Protected:</span>
-              <span className="font-mono text-ink">
-                {formatMoney(deal.price_amount + deal.service_fee_amount, deal.price_currency)}
+              <span>Buyer Deposit:</span>
+              <span className="font-mono text-ink font-tabular">
+                {formatMoney(buyerDeposit, deal.price_currency)}
+              </span>
+            </div>
+            <div className="flex justify-between text-ink-muted">
+              <span>Seller Payout:</span>
+              <span className="font-mono font-semibold text-ink font-tabular">
+                {formatMoney(sellerPayout, deal.price_currency)}
               </span>
             </div>
           </Card>
         </div>
       </div>
 
-      {/* Delivery Proof Submission Drawer/Dialog */}
+      {/* Modals / Dialogs */}
       <DeliveryProofForm
         dealId={deal.id}
+        actorId={user?.id}
         open={deliveryDrawerOpen}
         onOpenChange={setDeliveryDrawerOpen}
         onSuccess={() => refetch()}
       />
 
-      {/* Confirm Receipt & Release Dialog */}
       <ConfirmReceiptDialog
         deal={deal}
-        open={confirmDialogOpen}
-        onOpenChange={setConfirmDialogOpen}
+        actorId={user?.id}
+        open={approvePayoutOpen}
+        onOpenChange={setApprovePayoutOpen}
         onSuccess={() => refetch()}
       />
 
@@ -437,6 +708,49 @@ export const DealDetail: React.FC = () => {
         open={reportIssueOpen}
         onOpenChange={setReportIssueOpen}
       />
+
+      <LiveRecorder
+        dealId={deal.id}
+        userId={user?.id}
+        open={liveRecorderOpen}
+        onOpenChange={setLiveRecorderOpen}
+        onUploaded={() => refetch()}
+      />
+
+      <VideoEvidenceDialog
+        dealId={deal.id}
+        userId={user?.id}
+        kind="unboxing"
+        open={unboxingUploadOpen}
+        onOpenChange={setUnboxingUploadOpen}
+        onUploaded={() => refetch()}
+      />
+
+      {/* Accessible Cancel Deal Confirmation Dialog (replaces window.confirm — DEF-08) */}
+      <Dialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
+        <Dialog.Content className="max-w-md">
+          <Dialog.Header>
+            <Dialog.Title>Cancel this escrow deal?</Dialog.Title>
+          </Dialog.Header>
+          <Dialog.Description>
+            This will permanently cancel <strong>{deal.title}</strong> before escrow funding. This action cannot be undone.
+          </Dialog.Description>
+          <Dialog.Footer>
+            <Dialog.Close asChild>
+              <Button variant="secondary" disabled={transitionMutation.isPending}>
+                Keep Deal
+              </Button>
+            </Dialog.Close>
+            <Button
+              variant="danger"
+              isLoading={transitionMutation.isPending}
+              onClick={handleConfirmCancel}
+            >
+              Yes, Cancel Deal
+            </Button>
+          </Dialog.Footer>
+        </Dialog.Content>
+      </Dialog>
     </div>
   );
 };

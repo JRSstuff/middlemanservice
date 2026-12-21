@@ -1,3 +1,7 @@
+import {
+  calculatePercentageDiscount,
+  determineReturnShippingPayer,
+} from '@/lib/format';
 import type {
   DisputeNegotiation,
   DisputeOffer,
@@ -7,13 +11,12 @@ import type {
 
 export const HOUR_MS = 60 * 60 * 1000;
 
-export const DISCOUNT_MIN_PCT = 15;
+/** SAFU partial discount negotiation bounds: 1% to 20% integer percentages. */
+export const DISCOUNT_MIN_PCT = 1;
 export const DISCOUNT_MAX_PCT = 20;
 
 export const REPORT_WINDOW_MS = 7 * 24 * HOUR_MS;
-
 export const RESPONSE_WINDOW_MS = 24 * HOUR_MS;
-
 export const MAX_OFFERS = 2;
 
 export const ISSUE_TYPE_LABELS: Record<IssueType, string> = {
@@ -24,7 +27,10 @@ export const ISSUE_TYPE_LABELS: Record<IssueType, string> = {
 };
 
 export function discountAmount(priceMinor: number, pct: number): number {
-  return Math.round((priceMinor * pct) / 100);
+  if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
+    throw new RangeError('Discount percentage must be a whole integer between 0 and 100.');
+  }
+  return calculatePercentageDiscount(priceMinor, pct / 100);
 }
 
 export function priceAfterDiscount(priceMinor: number, pct: number): number {
@@ -75,7 +81,7 @@ export function isExpired(
 export function timeLeftLabel(respondBy: string, now: Date = new Date()): string {
   const ms = new Date(respondBy).getTime() - now.getTime();
   if (ms <= 0) return 'expired';
-  const totalMin = Math.floor(ms / 60000);
+  const totalMin = Math.floor(ms / 60_000);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
@@ -101,6 +107,10 @@ export function counterRange(
   return { min: DISCOUNT_MIN_PCT, max };
 }
 
-export function returnShippingPayer(issue: IssueType): 'seller' | 'staff' {
-  return issue === 'undisclosed_defect' ? 'seller' : 'staff';
+/**
+ * Canonical return shipping payer helper:
+ * `undisclosed_defect` => `'seller'`, otherwise `'buyer'`.
+ */
+export function returnShippingPayer(issue: IssueType): 'seller' | 'buyer' {
+  return determineReturnShippingPayer(issue);
 }

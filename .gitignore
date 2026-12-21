@@ -16,6 +16,10 @@ dev-dist
 .env.*
 !.env.example
 
+# Local team/scratch folders
+members things/
+*.patch
+
 # Test results and coverage
 coverage
 playwright-report

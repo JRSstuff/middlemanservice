@@ -47,7 +47,7 @@ export const ComponentGallery: React.FC = () => {
               <ShieldCheck size={28} weight="duotone" />
             </span>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">SafeSwap Component Gallery</h1>
+              <h1 className="text-2xl font-bold tracking-tight">SAFU Component Gallery</h1>
               <p className="text-sm text-ink-muted">
                 Fintech design tokens, accessible primitives, and all component states.
               </p>
@@ -89,7 +89,7 @@ export const ComponentGallery: React.FC = () => {
           {activeBanner === 'syncing' && (
             <StatusBanner
               variant="syncing"
-              message="Syncing 2 offline mutation drafts to SafeSwap..."
+              message="Syncing 2 offline mutation drafts to SAFU..."
               onDismiss={() => setActiveBanner(null)}
             />
           )}
@@ -141,10 +141,10 @@ export const ComponentGallery: React.FC = () => {
               </Card.Header>
               <Card.Body className="space-y-3">
                 <Button variant="ghost" fullWidth>Ghost Action</Button>
-                <div className="flex gap-2">
-                  <Button size="sm">Small</Button>
-                  <Button size="md">Medium</Button>
-                  <Button size="lg">Large</Button>
+                <div className="flex flex-wrap gap-2 max-w-full">
+                  <Button size="sm" className="max-w-full">Small</Button>
+                  <Button size="md" className="max-w-full">Medium</Button>
+                  <Button size="lg" className="max-w-full">Large</Button>
                 </div>
                 <Button
                   variant="primary"
@@ -276,7 +276,7 @@ export const ComponentGallery: React.FC = () => {
             </Button>
             <Button
               variant="danger"
-              onClick={() => showToast.error('Dispute Lodged', 'SafeSwap support team has been notified.')}
+              onClick={() => showToast.error('Dispute Lodged', 'SAFU support team has been notified.')}
             >
               Toast Error
             </Button>

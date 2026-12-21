@@ -1,26 +1,50 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
+import { useAuth } from '@/hooks/useAuth';
 import {
   House,
   PlusCircle,
-  Scales,
+  Tag,
+  Gear,
   UserCircle,
 } from '@phosphor-icons/react';
 
 export const BottomNav: React.FC = () => {
-  const navItems = [
-    { label: 'Dashboard', to: '/', icon: House },
-    { label: 'New Deal', to: '/deals/new', icon: PlusCircle },
-    { label: 'Disputes', to: '/disputes', icon: Scales },
-    { label: 'Profile', to: '/profile', icon: UserCircle },
-  ];
+  const { profile } = useAuth();
+  const role = profile?.role;
+  const isStaff = role === 'staff' || role === 'admin';
+  const isSeller = role === 'seller';
+
+  const navItems = isStaff
+    ? [
+        { label: 'Deals', to: '/', icon: House },
+        { label: 'Staff', to: '/staff', icon: Gear },
+        { label: 'New Deal', to: '/deals/new', icon: PlusCircle },
+        { label: 'Profile', to: '/profile', icon: UserCircle },
+      ]
+    : isSeller
+      ? [
+          { label: 'Deals', to: '/', icon: House },
+          { label: 'Sell', to: '/listings/new', icon: Tag },
+          { label: 'New Deal', to: '/deals/new', icon: PlusCircle },
+          { label: 'Profile', to: '/profile', icon: UserCircle },
+        ]
+      : [
+          { label: 'Deals', to: '/', icon: House },
+          { label: 'New Deal', to: '/deals/new', icon: PlusCircle },
+          { label: 'Profile', to: '/profile', icon: UserCircle },
+        ];
 
   return (
     <nav
       aria-label="Bottom Navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-cream/95 backdrop-blur-none border-t border-border safe-bottom shadow-lg"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-cream/95 border-t border-border safe-bottom shadow-lg"
     >
-      <div className="grid grid-cols-4 h-14 max-w-md mx-auto">
+      <div
+        className={`grid h-14 max-w-md mx-auto ${
+          navItems.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+        }`}
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           return (

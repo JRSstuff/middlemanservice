@@ -1,15 +1,16 @@
-import type { DealStatus, UserRole } from '@/types/database';
+import type { DealStatus } from '@/types/database';
+
+export type TransitionActorRole = 'buyer' | 'seller' | 'staff' | 'admin' | 'system';
 
 export interface TransitionRule {
   from: DealStatus;
   to: DealStatus;
-  allowedRoles: ('buyer' | 'seller' | 'staff' | 'admin' | 'system')[];
+  allowedRoles: TransitionActorRole[];
   description: string;
 }
 
 /**
- * Single source of truth for allowed transaction state transitions.
- * Enforces the Manual QR Ph Escrow State Machine.
+ * Single source of truth for allowed 13-state SAFU transaction transitions.
  */
 export const TRANSITIONS: TransitionRule[] = [
   // CREATED
@@ -17,7 +18,7 @@ export const TRANSITIONS: TransitionRule[] = [
     from: 'CREATED',
     to: 'PAYMENT_SUBMITTED',
     allowedRoles: ['buyer', 'staff', 'system'],
-    description: 'Buyer uploads bank payment proof / transaction reference',
+    description: 'Buyer uploads QR Ph payment proof and bank reference',
   },
   {
     from: 'CREATED',
@@ -37,7 +38,7 @@ export const TRANSITIONS: TransitionRule[] = [
     from: 'PAYMENT_SUBMITTED',
     to: 'HELD',
     allowedRoles: ['staff', 'admin', 'system'],
-    description: 'SafeSwap staff verifies bank receipt and confirms funds hold',
+    description: 'SAFU staff verifies bank deposit and confirms escrow hold',
   },
   {
     from: 'PAYMENT_SUBMITTED',
@@ -49,7 +50,7 @@ export const TRANSITIONS: TransitionRule[] = [
     from: 'PAYMENT_SUBMITTED',
     to: 'CANCELLED',
     allowedRoles: ['buyer', 'staff', 'admin', 'system'],
-    description: 'Buyer cancels and requests return',
+    description: 'Buyer cancels before deposit verification',
   },
 
   // PAYMENT_REJECTED
@@ -66,12 +67,12 @@ export const TRANSITIONS: TransitionRule[] = [
     description: 'Cancel rejected transaction',
   },
 
-  // HELD (Protected in SafeSwap Escrow Account)
+  // HELD (Protected in SAFU Escrow Vault)
   {
     from: 'HELD',
     to: 'DELIVERED',
     allowedRoles: ['seller', 'staff', 'admin', 'system'],
-    description: 'Seller marks item dispatched with courier tracking',
+    description: 'Seller marks item dispatched with courier tracking & proof',
   },
   {
     from: 'HELD',
@@ -89,27 +90,27 @@ export const TRANSITIONS: TransitionRule[] = [
     from: 'HELD',
     to: 'EXPIRED',
     allowedRoles: ['staff', 'admin', 'system'],
-    description: 'Seller failed to deliver within window',
+    description: 'Seller failed to dispatch within 48h window',
   },
 
-  // DELIVERED
+  // DELIVERED (24h unboxing + 7-day hardware warranty SLA active)
   {
     from: 'DELIVERED',
     to: 'CONFIRMED',
     allowedRoles: ['buyer', 'staff', 'admin', 'system'],
-    description: 'Buyer confirms receipt and approves seller payout',
+    description: 'Buyer confirms receipt and hardware inspection passed',
   },
   {
     from: 'DELIVERED',
     to: 'PAYOUT_PENDING',
     allowedRoles: ['buyer', 'staff', 'admin', 'system'],
-    description: 'Buyer confirms receipt; payout queued for staff',
+    description: 'Buyer confirms receipt or 7-day warranty auto-releases to payout queue',
   },
   {
     from: 'DELIVERED',
     to: 'DISPUTED',
     allowedRoles: ['buyer', 'seller', 'staff', 'admin'],
-    description: 'Buyer contests delivery condition within inspection window',
+    description: 'Buyer reports defect or discrepancy within inspection window',
   },
 
   // CONFIRMED
@@ -117,13 +118,13 @@ export const TRANSITIONS: TransitionRule[] = [
     from: 'CONFIRMED',
     to: 'PAYOUT_PENDING',
     allowedRoles: ['staff', 'admin', 'system'],
-    description: 'Staff queues seller payout',
+    description: 'Staff queues seller payout for Four-Eyes approval',
   },
   {
     from: 'CONFIRMED',
     to: 'RELEASED',
     allowedRoles: ['staff', 'admin', 'system'],
-    description: 'Staff executes seller payout and records reference',
+    description: 'Second staff officer executes seller payout and records reference',
   },
 
   // PAYOUT_PENDING
@@ -131,7 +132,7 @@ export const TRANSITIONS: TransitionRule[] = [
     from: 'PAYOUT_PENDING',
     to: 'RELEASED',
     allowedRoles: ['staff', 'admin', 'system'],
-    description: 'Staff confirms manual QR Ph payout to seller with reference',
+    description: 'Second staff officer confirms manual QR Ph payout to seller',
   },
   {
     from: 'PAYOUT_PENDING',
@@ -145,19 +146,19 @@ export const TRANSITIONS: TransitionRule[] = [
     from: 'DISPUTED',
     to: 'PAYOUT_PENDING',
     allowedRoles: ['staff', 'admin', 'system'],
-    description: 'Admin resolves dispute in seller favor',
+    description: 'Staff resolves dispute in seller favor (queued for payout)',
   },
   {
     from: 'DISPUTED',
     to: 'RELEASED',
     allowedRoles: ['staff', 'admin', 'system'],
-    description: 'Admin resolves in seller favor and releases funds',
+    description: 'Four-Eyes staff decision releases funds to seller',
   },
   {
     from: 'DISPUTED',
     to: 'REFUNDED',
     allowedRoles: ['staff', 'admin', 'system'],
-    description: 'Admin resolves in buyer favor and issues refund',
+    description: 'Four-Eyes staff decision issues refund to buyer',
   },
 
   // EXPIRED
@@ -169,16 +170,26 @@ export const TRANSITIONS: TransitionRule[] = [
   },
 ];
 
+export const TERMINAL_STATUSES: readonly DealStatus[] = [
+  'RELEASED',
+  'REFUNDED',
+  'CANCELLED',
+];
+
+export function isTerminalStatus(status: DealStatus): boolean {
+  return TERMINAL_STATUSES.includes(status);
+}
+
 /**
  * Check if a state transition is permitted for a given user role.
  */
 export function canTransition(
   from: DealStatus,
   to: DealStatus,
-  role: 'buyer' | 'seller' | 'staff' | 'admin' | 'system'
+  role: TransitionActorRole,
 ): boolean {
   return TRANSITIONS.some(
-    (t) => t.from === from && t.to === to && t.allowedRoles.includes(role)
+    (t) => t.from === from && t.to === to && t.allowedRoles.includes(role),
   );
 }
 
@@ -187,15 +198,38 @@ export function canTransition(
  */
 export function getAvailableTransitions(
   from: DealStatus,
-  role: 'buyer' | 'seller' | 'staff' | 'admin' | 'system'
+  role: TransitionActorRole,
 ): TransitionRule[] {
   return TRANSITIONS.filter(
-    (t) => t.from === from && t.allowedRoles.includes(role)
+    (t) => t.from === from && t.allowedRoles.includes(role),
   );
 }
 
 /**
- * Human-friendly metadata for each state.
+ * Returns true if a DELIVERED deal has passed its 7-day warranty deadline
+ * with no open dispute and is eligible for automatic payout queueing.
+ */
+export function isAutoReleaseEligible(
+  deal: {
+    status: DealStatus;
+    delivered_at: string | null;
+    warranty_ends_at?: string | null;
+  },
+  hasOpenDispute = false,
+  now: Date = new Date(),
+): boolean {
+  if (deal.status !== 'DELIVERED' || hasOpenDispute) return false;
+  const warrantyEndIso =
+    deal.warranty_ends_at ||
+    (deal.delivered_at
+      ? new Date(Date.parse(deal.delivered_at) + 7 * 24 * 60 * 60 * 1000).toISOString()
+      : null);
+  if (!warrantyEndIso) return false;
+  return Date.parse(warrantyEndIso) <= now.getTime();
+}
+
+/**
+ * Human-friendly SAFU metadata for each of the 13 states.
  */
 export const STATUS_META: Record<
   DealStatus,
@@ -208,13 +242,13 @@ export const STATUS_META: Record<
 > = {
   CREATED: {
     label: 'Awaiting Payment',
-    description: 'Deal terms created. Buyer must scan QR Ph to deposit funds.',
+    description: 'Deal terms created. Buyer must scan QR Ph to deposit funds into SAFU escrow.',
     badgeVariant: 'warning',
     isTerminal: false,
   },
   PAYMENT_SUBMITTED: {
     label: 'Payment Awaiting Verification',
-    description: 'Buyer uploaded payment receipt. SafeSwap staff is verifying the deposit.',
+    description: 'Buyer uploaded payment receipt. SAFU Staff Officer A is verifying the deposit.',
     badgeVariant: 'warning',
     isTerminal: false,
   },
@@ -226,43 +260,43 @@ export const STATUS_META: Record<
   },
   FUNDED: {
     label: 'Payment In Transit',
-    description: 'Payment deposit received and in processing.',
+    description: 'Payment deposit received and processing into SAFU escrow.',
     badgeVariant: 'warning',
     isTerminal: false,
   },
   HELD: {
-    label: 'Payment Protected',
-    description: 'Funds verified & held in SafeSwap escrow account. Seller can safely deliver.',
+    label: 'Protected in SAFU Escrow',
+    description: 'Funds verified & locked in SAFU escrow. Seller may safely ship the hardware.',
     badgeVariant: 'success',
     isTerminal: false,
   },
   DELIVERED: {
-    label: 'Delivered',
-    description: 'Seller dispatched item/service. Buyer inspection window active.',
+    label: 'Delivered — Inspection Active',
+    description: 'Item delivered. 24h unboxing proof & 7-day hardware warranty SLA active.',
     badgeVariant: 'primary',
     isTerminal: false,
   },
   CONFIRMED: {
     label: 'Receipt Confirmed',
-    description: 'Buyer confirmed receipt. Seller payout is queued for disbursement.',
+    description: 'Buyer confirmed receipt. Seller payout is queued for Four-Eyes disbursement.',
     badgeVariant: 'info',
     isTerminal: false,
   },
   PAYOUT_PENDING: {
-    label: 'Payout Pending',
-    description: 'SafeSwap staff is preparing seller payout via QR Ph / InstaPay (SLA: <24h).',
+    label: 'Payout Pending (Four-Eyes)',
+    description: 'Queued for Staff Officer B approval via QR Ph / InstaPay (SLA: <24h).',
     badgeVariant: 'warning',
     isTerminal: false,
   },
   RELEASED: {
     label: 'Completed & Disbursed',
-    description: 'Funds sent to seller account. Transaction complete.',
+    description: 'Funds disbursed to seller account. Deal locked and complete.',
     badgeVariant: 'info',
     isTerminal: true,
   },
   DISPUTED: {
     label: 'Under Dispute',
-    description: 'Dispute lodged. All funds locked pending support resolution.',
+    description: 'Dispute lodged. Escrow funds frozen pending negotiation or Four-Eyes staff review.',
     badgeVariant: 'danger',
     isTerminal: false,
   },
@@ -280,7 +314,7 @@ export const STATUS_META: Record<
   },
   EXPIRED: {
     label: 'Expired',
-    description: 'Payment or delivery window exceeded.',
+    description: 'Payment or dispatch window exceeded.',
     badgeVariant: 'warning',
     isTerminal: false,
   },

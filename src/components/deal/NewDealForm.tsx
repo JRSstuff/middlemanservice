@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createDealSchema, type CreateDealFormValues } from '@/lib/validation';
@@ -13,128 +13,130 @@ import {
   showToast,
 } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
-import { supabase } from '@/lib/supabase';
-import { FALLBACK_DEALS } from '@/hooks/useDeals';
-import { FALLBACK_TIMELINES } from '@/hooks/useDeal';
+import { useCreateDeal } from '@/hooks/useDeals';
+import { listListingsFromStore, SEED_USER_IDS } from '@/lib/safu-store';
 import {
   toMinorUnits,
+  toMajorUnits,
   formatMoney,
   calculateServiceFee,
+  STANDARD_SERVICE_FEE_LABEL,
 } from '@/lib/format';
 import {
   Handshake,
   CurrencyCircleDollar,
   ShieldCheck,
   UserCircle,
-  FileText,
 } from '@phosphor-icons/react';
 
 export const NewDealForm: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const listingIdParam = searchParams.get('listingId');
   const { user, profile } = useAuth();
+  const createDealMutation = useCreateDeal();
+
   const [currency, setCurrency] = useState('PHP');
-  const [role, setRole] = useState<'buyer' | 'seller'>('buyer');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [role, setRole] = useState<'buyer' | 'seller'>(
+    profile?.role === 'seller' ? 'seller' : 'buyer',
+  );
+  const [matchedListingId, setMatchedListingId] = useState<string | null>(null);
+  const idempotencyKeyRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `deal-key-${Date.now()}`,
+  );
 
   const {
     register,
     handleSubmit,
     watch,
+    setValue,
     formState: { errors },
   } = useForm<CreateDealFormValues>({
     resolver: zodResolver(createDealSchema),
     defaultValues: {
       title: '',
       description: '',
-      terms: '',
-      priceMajor: 5000,
+      terms:
+        '24h continuous unboxing video required. 7-day hardware warranty SLA (FurMark, CrystalDiskInfo, Windows Battery Report). Insured courier required.',
+      priceMajor: 52000,
       priceCurrency: 'PHP',
-      counterpartyEmail: '',
-      creatorRole: 'buyer',
+      counterpartyEmail: profile?.role === 'seller' ? 'buyer@safu.dev' : 'seller@safu.dev',
+      creatorRole: profile?.role === 'seller' ? 'seller' : 'buyer',
     },
   });
 
+  // Pre-fill from ?listingId= when navigating from a Verified Device Listing card
+  useEffect(() => {
+    if (!listingIdParam) return;
+    const found = listListingsFromStore().find((l) => l.id === listingIdParam);
+    if (found) {
+      setMatchedListingId(found.id);
+      setValue('title', found.device_name);
+      setValue('priceMajor', toMajorUnits(found.price_amount));
+      setValue(
+        'description',
+        `${found.brand} (${found.condition.replace('_', ' ')}) · S/N: ${found.serial_number}. Disclosure: ${found.disclosure}`,
+      );
+      setValue(
+        'terms',
+        `Verify serial number ${found.serial_number} via live proof video. 24h continuous unboxing video & 7-day hardware warranty SLA (FurMark, CrystalDiskInfo, Windows Battery Report). Insured courier required.`,
+      );
+      setCurrency(found.price_currency || 'PHP');
+      setValue('priceCurrency', found.price_currency || 'PHP');
+    }
+  }, [listingIdParam, setValue]);
+
+  const handleRoleChange = (nextRole: 'buyer' | 'seller') => {
+    setRole(nextRole);
+    setValue('creatorRole', nextRole);
+    setValue('counterpartyEmail', nextRole === 'buyer' ? 'seller@safu.dev' : 'buyer@safu.dev');
+  };
+
   const priceMajor = watch('priceMajor') || 0;
-  const priceMinor = toMinorUnits(priceMajor);
-  const serviceFeeMinor = calculateServiceFee(priceMinor, 0.03);
+  const priceMinor = toMinorUnits(Number.isFinite(priceMajor) ? priceMajor : 0);
+  const serviceFeeMinor = calculateServiceFee(priceMinor); // locked 2.5%
   const totalBuyerDeposit = priceMinor + serviceFeeMinor;
   const netSellerPayout = priceMinor;
 
   const onSubmit = async (values: CreateDealFormValues) => {
-    setIsSubmitting(true);
+    if (createDealMutation.isPending) return; // BUG-03 guard
     try {
-      const dealId = crypto.randomUUID();
-      const currentUserId = user?.id || '00000000-0000-0000-0000-000000000001';
-      const counterpartyId = '00000000-0000-0000-0000-000000000002';
+      const currentUserId =
+        user?.id || (role === 'buyer' ? SEED_USER_IDS.buyer : SEED_USER_IDS.seller);
+      const isBuyerCreator = role === 'buyer';
+      const buyerId = isBuyerCreator ? currentUserId : SEED_USER_IDS.buyer;
+      const sellerId = isBuyerCreator ? SEED_USER_IDS.seller : currentUserId;
 
-      const buyerId = role === 'buyer' ? currentUserId : counterpartyId;
-      const sellerId = role === 'seller' ? currentUserId : counterpartyId;
-
-      // Try inserting into Supabase
-      const { data, error } = await (supabase.from('deals') as any).insert({
-        id: dealId,
+      const created = await createDealMutation.mutateAsync({
+        idempotencyKey: idempotencyKeyRef.current,
+        listing_id: matchedListingId,
         buyer_id: buyerId,
         seller_id: sellerId,
         title: values.title,
         description: values.description || null,
         terms: values.terms,
-        status: 'CREATED',
-        price_amount: priceMinor,
+        price_amount: toMinorUnits(values.priceMajor),
         price_currency: currency,
-        service_fee_amount: serviceFeeMinor,
-        expires_at: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
-      }).select().single();
+        buyer: {
+          display_name: isBuyerCreator
+            ? profile?.display_name || 'Buyer Alex'
+            : values.counterpartyEmail.split('@')[0],
+          email: isBuyerCreator ? user?.email || 'buyer@safu.dev' : values.counterpartyEmail,
+        },
+        seller: {
+          display_name: !isBuyerCreator
+            ? profile?.display_name || 'Seller Maria'
+            : values.counterpartyEmail.split('@')[0],
+          email: !isBuyerCreator ? user?.email || 'seller@safu.dev' : values.counterpartyEmail,
+        },
+      });
 
-      if (error) {
-        // Fallback in-memory insertion for mock laptop dev flow
-        const newDeal = {
-          id: dealId,
-          buyer_id: buyerId,
-          seller_id: sellerId,
-          title: values.title,
-          description: values.description || null,
-          terms: values.terms,
-          status: 'CREATED' as const,
-          price_amount: priceMinor,
-          price_currency: currency,
-          service_fee_amount: serviceFeeMinor,
-          payment_provider_ref: null,
-          payment_session_id: null,
-          expires_at: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
-          delivered_at: null,
-          confirmed_at: null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          buyer: {
-            display_name: role === 'buyer' ? profile?.display_name || 'You (Buyer)' : values.counterpartyEmail.split('@')[0],
-            email: role === 'buyer' ? user?.email || 'buyer@safeswap.dev' : values.counterpartyEmail,
-          },
-          seller: {
-            display_name: role === 'seller' ? profile?.display_name || 'You (Seller)' : values.counterpartyEmail.split('@')[0],
-            email: role === 'seller' ? user?.email || 'seller@safeswap.dev' : values.counterpartyEmail,
-          },
-        };
-        FALLBACK_DEALS.unshift(newDeal);
-        FALLBACK_TIMELINES[dealId] = [
-          {
-            id: `t-${Date.now()}`,
-            deal_id: dealId,
-            actor_id: currentUserId,
-            from_status: null,
-            to_status: 'CREATED',
-            action: 'Deal Terms Established',
-            note: 'Deal created and awaiting funding',
-            created_at: new Date().toISOString(),
-          },
-        ];
-      }
-
-      showToast.success('Deal Created!', 'Transaction terms are now locked for review.');
-      navigate(`/deals/${dealId}`);
+      showToast.success('Escrow Deal Created!', 'Proceed to QR Ph deposit or review the deal timeline.');
+      navigate(`/deals/${created.id}`);
     } catch (err: any) {
       showToast.error('Failed to create deal', err.message || 'Please check your inputs.');
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -142,19 +144,25 @@ export const NewDealForm: React.FC = () => {
     <Card padding="lg" className="max-w-2xl mx-auto shadow-sm">
       <Card.Header>
         <div className="flex items-center gap-2.5">
-          <span className="p-2 bg-green rounded text-ink">
+          <span className="p-2 bg-green rounded text-ink border border-ink/10">
             <Handshake size={24} weight="duotone" />
           </span>
           <div>
-            <h2 className="text-lg font-bold text-ink">New Escrow Transaction</h2>
+            <h1 className="text-lg font-bold text-ink">New SAFU Escrow Transaction</h1>
             <p className="text-xs text-ink-muted">
-              Funds will be protected by our regulated escrow partner.
+              Protected Manila-to-Mindanao hardware escrow with locked {STANDARD_SERVICE_FEE_LABEL} fee.
             </p>
           </div>
         </div>
       </Card.Header>
 
       <Card.Body>
+        {matchedListingId && (
+          <div className="mb-4 p-3 bg-lime/60 border border-ink/20 rounded-md text-xs text-ink">
+            <strong>Pre-filled from Verified Listing</strong> — review terms and submit to initialize escrow.
+          </div>
+        )}
+
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
           {/* Role selector */}
           <div className="space-y-1.5">
@@ -162,7 +170,7 @@ export const NewDealForm: React.FC = () => {
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => setRole('buyer')}
+                onClick={() => handleRoleChange('buyer')}
                 className={`p-3 rounded-md border text-left flex items-center gap-2.5 transition-all focus-ring ${
                   role === 'buyer'
                     ? 'border-green bg-cream ring-2 ring-green'
@@ -180,7 +188,7 @@ export const NewDealForm: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setRole('seller')}
+                onClick={() => handleRoleChange('seller')}
                 className={`p-3 rounded-md border text-left flex items-center gap-2.5 transition-all focus-ring ${
                   role === 'seller'
                     ? 'border-green bg-cream ring-2 ring-green'
@@ -192,7 +200,7 @@ export const NewDealForm: React.FC = () => {
                 </span>
                 <div>
                   <p className="text-xs font-bold text-ink">I am Selling</p>
-                  <p className="text-[11px] text-ink-muted">I will deliver goods/work</p>
+                  <p className="text-[11px] text-ink-muted">I will record proof &amp; ship</p>
                 </div>
               </button>
             </div>
@@ -201,18 +209,32 @@ export const NewDealForm: React.FC = () => {
           {/* Title & Counterparty */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input
-              label="Item or Service Title"
-              placeholder="e.g. MacBook Pro M3 or Web Design"
+              label="Device / Item Title"
+              placeholder="e.g. MacBook Pro M3 Max 16-inch"
               error={errors.title?.message}
               {...register('title')}
             />
             <Input
               label="Counterparty Email"
-              placeholder={role === 'buyer' ? 'seller@domain.com' : 'buyer@domain.com'}
+              placeholder={role === 'buyer' ? 'seller@safu.dev' : 'buyer@safu.dev'}
               type="email"
               error={errors.counterpartyEmail?.message}
-              hint="We will notify them to review terms"
+              hint="Links the other party to this deal"
               {...register('counterpartyEmail')}
+            />
+          </div>
+
+          {/* Description */}
+          <div className="space-y-1.5">
+            <label htmlFor="deal-description" className="text-sm font-medium text-ink">
+              Specifications &amp; Disclosures (Optional)
+            </label>
+            <textarea
+              id="deal-description"
+              rows={2}
+              placeholder="Specs, battery health, serial number, included accessories..."
+              className="w-full rounded-md border border-border bg-white p-3 text-sm text-ink placeholder:text-ink-light focus:border-green focus-ring outline-none"
+              {...register('description')}
             />
           </div>
 
@@ -220,13 +242,13 @@ export const NewDealForm: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="md:col-span-2">
               <Input
-                label="Agreed Price"
+                label="Agreed Price (PHP)"
                 type="number"
                 step="0.01"
-                placeholder="5000.00"
+                placeholder="52000"
                 leftIcon={<CurrencyCircleDollar size={18} className="text-ink-muted" />}
                 error={errors.priceMajor?.message}
-                hint="Stored as minor units (centavos)"
+                hint="Enter price in PHP (e.g., 52000 for ₱52,000.00). Stored internally in integer centavos."
                 {...register('priceMajor', { valueAsNumber: true })}
               />
             </div>
@@ -234,7 +256,10 @@ export const NewDealForm: React.FC = () => {
               <Select
                 label="Currency"
                 value={currency}
-                onValueChange={setCurrency}
+                onValueChange={(val) => {
+                  setCurrency(val);
+                  setValue('priceCurrency', val);
+                }}
               >
                 <SelectItem value="PHP">PHP - Philippine Peso (₱)</SelectItem>
                 <SelectItem value="USD">USD - US Dollar ($)</SelectItem>
@@ -243,43 +268,65 @@ export const NewDealForm: React.FC = () => {
             </div>
           </div>
 
-          {/* Fee Breakdown Card */}
+          {/* Fee Breakdown Card — Locked 2.5% */}
           <div className="p-4 bg-cream border border-border rounded-md space-y-2 text-sm">
-            <div className="flex justify-between items-center text-xs font-bold uppercase tracking-wide text-ink-muted">
-              <span>Upfront Escrow Fee Disclosure</span>
-              <Badge variant="success" size="sm">3% Regulated Fee</Badge>
+            <div className="flex justify-between items-center text-xs font-bold uppercase tracking-wide text-ink-muted flex-wrap gap-2">
+              <span>Upfront SAFU Fee Disclosure</span>
+              <Badge variant="success" size="sm">
+                {STANDARD_SERVICE_FEE_LABEL} Locked Fee
+              </Badge>
             </div>
             <div className="flex justify-between text-xs">
-              <span className="text-ink-muted">Item Subtotal:</span>
-              <span className="font-mono font-medium font-tabular">{formatMoney(priceMinor, currency)}</span>
+              <span className="text-ink-muted">Item Price (Subtotal):</span>
+              <span className="font-mono font-medium font-tabular">
+                {formatMoney(priceMinor, currency)}
+              </span>
             </div>
             <div className="flex justify-between text-xs">
-              <span className="text-ink-muted">Escrow Protection Fee (3%):</span>
-              <span className="font-mono font-medium font-tabular">{formatMoney(serviceFeeMinor, currency)}</span>
+              <span className="text-ink-muted">
+                SAFU Escrow Fee ({STANDARD_SERVICE_FEE_LABEL}):
+              </span>
+              <span className="font-mono font-medium font-tabular">
+                {formatMoney(serviceFeeMinor, currency)}
+              </span>
             </div>
             <div className="flex justify-between pt-2 border-t border-border font-bold text-sm">
-              <span>{role === 'buyer' ? 'Total Required Deposit:' : 'Net Payout to You:'}</span>
+              <span>Buyer Deposit (Price + {STANDARD_SERVICE_FEE_LABEL}):</span>
               <span className="font-mono font-tabular">
-                {role === 'buyer' ? formatMoney(totalBuyerDeposit, currency) : formatMoney(netSellerPayout, currency)}
+                {formatMoney(totalBuyerDeposit, currency)}
+              </span>
+            </div>
+            <div className="flex justify-between text-xs text-ink-muted">
+              <span>Seller Payout (100% of Price):</span>
+              <span className="font-mono font-semibold text-ink font-tabular">
+                {formatMoney(netSellerPayout, currency)}
               </span>
             </div>
           </div>
 
           {/* Terms & Inspection */}
           <div className="space-y-1.5">
-            <Input
-              label="Inspection Window & Terms of Acceptance"
-              placeholder="e.g. 48-hour inspection period. Buyer must verify serial number and battery health."
-              error={errors.terms?.message}
-              hint="Specify condition requirements and delivery milestones"
+            <label htmlFor="deal-terms" className="text-sm font-medium text-ink">
+              Inspection Window &amp; Terms of Acceptance
+            </label>
+            <textarea
+              id="deal-terms"
+              rows={3}
+              placeholder="e.g. 24h continuous unboxing video, 7-day hardware warranty SLA..."
+              className="w-full rounded-md border border-border bg-white p-3 text-sm text-ink placeholder:text-ink-light focus:border-green focus-ring outline-none"
               {...register('terms')}
             />
+            {errors.terms?.message && (
+              <p className="text-xs text-ink bg-blush px-2 py-1 rounded-sm border border-ink/10">
+                {errors.terms.message}
+              </p>
+            )}
           </div>
 
           <div className="p-3 bg-lime rounded border border-ink/20 text-xs text-ink flex items-center gap-2.5">
             <ShieldCheck size={24} className="shrink-0" />
             <span>
-              <strong>SafeSwap Guarantee:</strong> We never hold or move money in our database. The escrow partner holds all funds securely in trust.
+              <strong>SAFU Guarantee:</strong> Funds are held in trust until delivery &amp; hardware verification pass, protected by Four-Eyes staff approval.
             </span>
           </div>
 
@@ -289,7 +336,8 @@ export const NewDealForm: React.FC = () => {
               variant="primary"
               fullWidth
               size="lg"
-              isLoading={isSubmitting}
+              isLoading={createDealMutation.isPending}
+              disabled={createDealMutation.isPending}
             >
               Create Escrow Deal
             </Button>
